@@ -73,7 +73,8 @@ public class HelloblueGKEngineTests : IDisposable
         var result = await _engine.AnalyzeEngineAsync(engineModel);
 
         // Assert
-        result.ThermalAnalysis.MaxTemperature.Should().BeGreaterThan(0);
+        result.ThermalAnalysis.MaxTemperature.Should().Be(0);
+        result.PerformanceMetrics.Should().NotContainKey("MaxTemperature");
         result.ThermalAnalysis.CoolingEfficiency.Should().BeGreaterThan(0).And.BeLessThanOrEqualTo(1);
     }
 
@@ -167,7 +168,8 @@ public class HelloblueGKEngineTests : IDisposable
 
         result.SimulationType.Should().Be("Thermal");
         result.Iterations.Should().Be(120);
-        result.ThermalAnalysis.MaxTemperature.Should().BeGreaterThan(0);
+        result.ThermalAnalysis.MaxTemperature.Should().Be(0);
+        result.PerformanceMetrics.Should().NotContainKey("MaxTemperature");
         result.ThrustAnalysis.MaxThrust.Should().Be(0);
         result.StructuralAnalysis.MaxStress.Should().Be(0);
     }

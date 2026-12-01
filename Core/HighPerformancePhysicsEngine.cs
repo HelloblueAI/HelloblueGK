@@ -389,11 +389,12 @@ namespace HB_NLP_Research_Lab.Core
         public async Task<ThermalAnalysisResult> RunHighPerformanceAnalysisAsync(CancellationToken cancellationToken)
         {
             await Task.Delay(40, cancellationToken);
+            // No thermal measurement is attached. 0 means unmeasured.
             return new ThermalAnalysisResult
             {
-                MaxTemperature = 3500,
-                TemperatureDistribution = new Dictionary<string, double> { { "chamber", 3500 }, { "nozzle", 2800 } },
-                HeatTransferRate = 5000000,
+                MaxTemperature = 0,
+                TemperatureDistribution = new Dictionary<string, double>(),
+                HeatTransferRate = 0,
                 CalculationCount = 800000,
                 Accuracy = HighPerformanceCFDSolver.UnprovenSolverAccuracy,
                 ConvergenceIterations = 120
