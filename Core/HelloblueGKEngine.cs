@@ -158,8 +158,8 @@ namespace HB_NLP_Research_Lab.Core
                 structuralResult);
 
             // Safety factor is the margin on the stress actually reported. The structural
-            // solver seeds 1.5 against its 800 MPa baseline; baseline chamber pressure and a
-            // maxStress override both replace that stress and must not leave 1.5 behind.
+            // solver does not seed a stress. A design baseline and a maxStress override
+            // replace MaxStress and must not leave a stale margin behind.
             RefreshStructuralSafetyFactor(structuralResult);
 
             // Keep ValidationReport.OverallAccuracy as the validation engine's fail-closed

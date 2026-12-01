@@ -87,8 +87,10 @@ public class HelloblueGKEngineTests : IDisposable
         var result = await _engine.AnalyzeEngineAsync(engineModel);
 
         // Assert
-        result.StructuralAnalysis.MaxStress.Should().BeGreaterThan(0);
-        result.StructuralAnalysis.SafetyFactor.Should().BeGreaterThan(1);
+        // No structural measurement is attached. 0 means unmeasured.
+        result.StructuralAnalysis.MaxStress.Should().Be(0);
+        result.StructuralAnalysis.SafetyFactor.Should().Be(0);
+        result.PerformanceMetrics.Should().NotContainKey("MaxStress");
     }
 
     [Fact]
@@ -179,7 +181,9 @@ public class HelloblueGKEngineTests : IDisposable
 
         result.SimulationType.Should().Be("Structural");
         result.Iterations.Should().Be(100);
-        result.StructuralAnalysis.MaxStress.Should().BeGreaterThan(0);
+        result.StructuralAnalysis.MaxStress.Should().Be(0);
+        result.StructuralAnalysis.SafetyFactor.Should().Be(0);
+        result.PerformanceMetrics.Should().NotContainKey("MaxStress");
         result.ThrustAnalysis.MaxThrust.Should().Be(0);
         result.ThermalAnalysis.MaxTemperature.Should().Be(0);
     }

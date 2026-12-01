@@ -444,12 +444,13 @@ namespace HB_NLP_Research_Lab.Core
         public async Task<StructuralAnalysisResult> RunHighPerformanceAnalysisAsync(CancellationToken cancellationToken)
         {
             await Task.Delay(30, cancellationToken);
-            const double baselineStress = 800e6;
+            // No structural measurement is attached. 0 means unmeasured.
+            // CalculationCount stays a solver counter and is not a stress.
             return new StructuralAnalysisResult
             {
-                MaxStress = baselineStress,
-                StressDistribution = new Dictionary<string, double> { { "chamber", baselineStress }, { "nozzle", 600e6 } },
-                SafetyFactor = SafetyFactorForStress(baselineStress),
+                MaxStress = 0,
+                StressDistribution = new Dictionary<string, double>(),
+                SafetyFactor = 0,
                 CalculationCount = 600000,
                 Accuracy = HighPerformanceCFDSolver.UnprovenSolverAccuracy,
                 ConvergenceIterations = 100
