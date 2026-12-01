@@ -354,11 +354,13 @@ namespace HB_NLP_Research_Lab.Core
         public async Task<CfdAnalysisResult> RunHighPerformanceAnalysisAsync(CancellationToken cancellationToken)
         {
             await Task.Delay(50, cancellationToken);
+            // No flow measurement is attached. 0 means unmeasured. CalculationCount
+            // stays a work counter and is not a velocity, pressure, or thrust.
             return new CfdAnalysisResult
             {
-                FlowVelocity = new Vector3(1000, 0, 0),
-                PressureDistribution = new Dictionary<string, double> { { "chamber", 300e6 }, { "nozzle", 100e6 } },
-                TurbulenceIntensity = 0.05,
+                FlowVelocity = Vector3.Zero,
+                PressureDistribution = new Dictionary<string, double>(),
+                TurbulenceIntensity = 0,
                 CalculationCount = 1000000,
                 // Fail-closed unproven — do not emit hardcoded 99.x trust percentages.
                 Accuracy = UnprovenSolverAccuracy,

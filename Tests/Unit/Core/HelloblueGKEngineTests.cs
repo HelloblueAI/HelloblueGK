@@ -50,7 +50,7 @@ public class HelloblueGKEngineTests : IDisposable
     }
 
     [Fact]
-    public async Task AnalyzeEngineAsync_ShouldHaveValidThrustAnalysis()
+    public async Task AnalyzeEngineAsync_LeavesUnmeasuredThrustUnset()
     {
         // Arrange
         var engineModel = "TestEngine";
@@ -58,8 +58,8 @@ public class HelloblueGKEngineTests : IDisposable
         // Act
         var result = await _engine.AnalyzeEngineAsync(engineModel);
 
-        // Assert
-        result.ThrustAnalysis.MaxThrust.Should().BeGreaterThan(0);
+        // Assert. No flow measurement is attached. 0 means unmeasured.
+        result.ThrustAnalysis.MaxThrust.Should().Be(0);
         result.ThrustAnalysis.Efficiency.Should().BeGreaterThan(0).And.BeLessThanOrEqualTo(1);
     }
 
@@ -155,7 +155,7 @@ public class HelloblueGKEngineTests : IDisposable
         result.SimulationType.Should().Be("CFD");
         // Client iterations overrides are ignored — ConvergenceIterations is solver-owned.
         result.Iterations.Should().Be(150);
-        result.ThrustAnalysis.MaxThrust.Should().BeGreaterThan(0);
+        result.ThrustAnalysis.MaxThrust.Should().Be(0);
         result.ThermalAnalysis.MaxTemperature.Should().Be(0);
         result.StructuralAnalysis.MaxStress.Should().Be(0);
         result.MultiPhysicsResult.TotalCalculationCount.Should().Be(0);
