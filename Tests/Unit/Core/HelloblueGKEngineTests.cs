@@ -58,9 +58,9 @@ public class HelloblueGKEngineTests : IDisposable
         // Act
         var result = await _engine.AnalyzeEngineAsync(engineModel);
 
-        // Assert. No flow measurement is attached. 0 means unmeasured.
+        // Assert. No flow or efficiency measurement is attached. 0 means unmeasured.
         result.ThrustAnalysis.MaxThrust.Should().Be(0);
-        result.ThrustAnalysis.Efficiency.Should().BeGreaterThan(0).And.BeLessThanOrEqualTo(1);
+        result.ThrustAnalysis.Efficiency.Should().Be(0);
     }
 
     [Fact]
@@ -75,7 +75,7 @@ public class HelloblueGKEngineTests : IDisposable
         // Assert
         result.ThermalAnalysis.MaxTemperature.Should().Be(0);
         result.PerformanceMetrics.Should().NotContainKey("MaxTemperature");
-        result.ThermalAnalysis.CoolingEfficiency.Should().BeGreaterThan(0).And.BeLessThanOrEqualTo(1);
+        result.ThermalAnalysis.CoolingEfficiency.Should().Be(0);
     }
 
     [Fact]
