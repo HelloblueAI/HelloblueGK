@@ -645,8 +645,9 @@ namespace HB_NLP_Research_Lab.Core
                 return velocityMagnitude * 1000.0;
             }
 
-            // MaxPressure is chamber pressure (bar), not thrust — never treat it as Newtons.
-            return Math.Max(cfdResult.CalculationCount, 1);
+            // MaxPressure is chamber pressure (bar), not thrust. CalculationCount is a
+            // solver work counter, not newtons. No measured velocity means unmeasured thrust.
+            return 0;
         }
 
         private static void RefreshStructuralSafetyFactor(StructuralAnalysisResult? structuralResult)
