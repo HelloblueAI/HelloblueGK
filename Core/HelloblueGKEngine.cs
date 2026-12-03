@@ -193,7 +193,7 @@ namespace HB_NLP_Research_Lab.Core
                 : new ThrustAnalysis
                 {
                     MaxThrust = ResolveThrust(cfdResult, baselineDesign, parameters),
-                    Efficiency = ResolveEfficiency(cfdResult.Accuracy, baselineDesign, parameters)
+                    Efficiency = ResolveEfficiency(baselineDesign, parameters)
                 };
 
             var thermalAnalysis = thermalResult == null
@@ -201,10 +201,11 @@ namespace HB_NLP_Research_Lab.Core
                 : new ThermalAnalysis
                 {
                     MaxTemperature = thermalResult.MaxTemperature,
-                    CoolingEfficiency = NormalizeRatio(
-                        thermalResult.HeatTransferEfficiency > 0
-                            ? thermalResult.HeatTransferEfficiency
-                            : thermalResult.Accuracy)
+                    // HeatTransferEfficiency is set by a design baseline or a cooling request.
+                    // Solver Accuracy is an unproven trust signal, not a measured cooling efficiency.
+                    CoolingEfficiency = thermalResult.HeatTransferEfficiency > 0
+                        ? NormalizeRatio(thermalResult.HeatTransferEfficiency)
+                        : 0
                 };
 
             var structuralAnalysis = structuralResult == null
@@ -615,7 +616,6 @@ namespace HB_NLP_Research_Lab.Core
         }
 
         private static double ResolveEfficiency(
-            double solverAccuracy,
             EngineDesignParameters? baselineDesign,
             IReadOnlyDictionary<string, object>? parameters)
         {
@@ -629,7 +629,9 @@ namespace HB_NLP_Research_Lab.Core
                 return Math.Clamp(baselineDesign.Efficiency, 0.0, 1.0);
             }
 
-            return NormalizeRatio(solverAccuracy);
+            // Solver accuracy is an unproven trust signal (UnprovenSolverAccuracy), not a
+            // measured thrust efficiency. 0 means unmeasured.
+            return 0;
         }
 
         private static double DeriveThrust(CfdAnalysisResult cfdResult)
