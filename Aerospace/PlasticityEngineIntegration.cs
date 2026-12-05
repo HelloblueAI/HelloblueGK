@@ -228,24 +228,9 @@ namespace HB_NLP_Research_Lab.Aerospace
                 simulation.EndTime = DateTime.UtcNow;
                 simulation.Status = "Completed";
                 
-                // Convert PlasticitySimulationResult to CfdAnalysisResult
-                simulation.Result = new HB_NLP_Research_Lab.Models.CfdAnalysisResult
-                {
-                    PressureDistribution = result.RealTimeData,
-                    VelocityField = new Dictionary<string, System.Numerics.Vector3>(),
-                    TemperatureField = new Dictionary<string, double>(),
-                    TurbulenceIntensity = new Dictionary<string, double>(),
-                    WallShearStress = new Dictionary<string, double>(),
-                    ConvergenceHistory = new List<double>(),
-                    PerformanceMetrics = new CfdPerformanceMetrics
-                    {
-                        ComputationTime = result.SimulationTime,
-                        MemoryUsage = result.PerformanceMetrics.HardwareUtilization * 8192, // Estimate memory usage
-                        ConvergenceRate = result.PerformanceMetrics.Accuracy,
-                        Accuracy = result.PerformanceMetrics.Accuracy,
-                        HardwareUtilization = result.PerformanceMetrics.HardwareUtilization
-                    }
-                };
+                // No flow sample was taken. Do not copy a simulation card into a CFD
+                // result, and do not turn a utilization fraction into megabytes.
+                simulation.Result = new HB_NLP_Research_Lab.Models.CfdAnalysisResult();
 
                 Console.WriteLine($"[Plasticity Engine Integration] ✅ Real-time simulation completed");
                 return result;
@@ -435,25 +420,18 @@ namespace HB_NLP_Research_Lab.Aerospace
             Console.WriteLine($"[Plasticity Engine Integration] Digital twin update simulated for {design.Name}");
         }
 
-        private async Task<PlasticitySimulationResult> RunPlasticitySimulationAsync(PlasticityEngineDesign design, SimulationParameters parameters)
+        private Task<PlasticitySimulationResult> RunPlasticitySimulationAsync(
+            PlasticityEngineDesign design,
+            SimulationParameters parameters)
         {
-            // Simulate real-time simulation in Plasticity
-            await Task.Delay(1000);
-            
-            return new PlasticitySimulationResult
+            // No frame was rendered and no flow sample was taken. A requested duration
+            // is not a measured simulation time, and 60 FPS, 16 ms, 99% accuracy,
+            // 85% utilization, or a 2.5 MN telemetry card were never measured.
+            _ = parameters;
+            return Task.FromResult(new PlasticitySimulationResult
             {
-                DesignId = design.DesignId,
-                SimulationTime = 60.0, // 60 seconds
-                RealTimeData = GenerateRealTimeData(),
-                PerformanceMetrics = new SimulationPerformanceMetrics
-                {
-                    FrameRate = 60.0,
-                    Latency = 0.016, // 16ms
-                    Accuracy = 0.99,
-                    HardwareUtilization = 0.85
-                },
-                VisualizationData = GenerateVisualizationData()
-            };
+                DesignId = design.DesignId
+            });
         }
 
         private EngineGeometry GenerateEngineGeometry(EngineDesignSpecs specs)
@@ -555,86 +533,6 @@ namespace HB_NLP_Research_Lab.Aerospace
                 NozzleLength = optimizedParameters.GetValueOrDefault("NozzleLength", 2.0),
                 ComplexGeometry = true,
                 AdaptiveMesh = true
-            };
-        }
-
-        private Dictionary<string, double> GenerateRealTimeData()
-        {
-            return new Dictionary<string, double>
-            {
-                { "Thrust", 2500000 },
-                { "ChamberPressure", 300 },
-                { "ChamberTemperature", 3500 },
-                { "ExhaustVelocity", 3000 },
-                { "SpecificImpulse", 380 },
-                { "Efficiency", 0.95 },
-                { "FuelFlowRate", 750 },
-                { "OxidizerFlowRate", 2250 }
-            };
-        }
-
-        private Dictionary<string, object> GenerateVisualizationData()
-        {
-            return new Dictionary<string, object>
-            {
-                { "PressureField", GeneratePressureField() },
-                { "TemperatureField", GenerateTemperatureField() },
-                { "VelocityField", GenerateVelocityField() },
-                { "StressField", GenerateStressField() },
-                { "DeformationField", GenerateDeformationField() }
-            };
-        }
-
-        private Dictionary<string, double> GeneratePressureField()
-        {
-            return new Dictionary<string, double>
-            {
-                { "Chamber", 300.0 },
-                { "Throat", 150.0 },
-                { "Exit", 50.0 },
-                { "Ambient", 1.0 }
-            };
-        }
-
-        private Dictionary<string, double> GenerateTemperatureField()
-        {
-            return new Dictionary<string, double>
-            {
-                { "Chamber", 3500.0 },
-                { "Throat", 3200.0 },
-                { "Exit", 2800.0 },
-                { "Ambient", 300.0 }
-            };
-        }
-
-        private Dictionary<string, Vector3> GenerateVelocityField()
-        {
-            return new Dictionary<string, Vector3>
-            {
-                { "Inlet", new Vector3(0, 0, 100) },
-                { "Chamber", new Vector3(0, 0, 500) },
-                { "Throat", new Vector3(0, 0, 2000) },
-                { "Exit", new Vector3(0, 0, 3000) }
-            };
-        }
-
-        private Dictionary<string, double> GenerateStressField()
-        {
-            return new Dictionary<string, double>
-            {
-                { "Chamber", 200.0 },
-                { "Throat", 500.0 },
-                { "Exit", 300.0 }
-            };
-        }
-
-        private Dictionary<string, Vector3> GenerateDeformationField()
-        {
-            return new Dictionary<string, Vector3>
-            {
-                { "Chamber", new Vector3(0.001f, 0.001f, 0.002f) },
-                { "Throat", new Vector3(0.002f, 0.002f, 0.005f) },
-                { "Exit", new Vector3(0.001f, 0.001f, 0.003f) }
             };
         }
 
