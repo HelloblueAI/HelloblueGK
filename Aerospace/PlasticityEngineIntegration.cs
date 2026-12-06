@@ -36,6 +36,13 @@ namespace HB_NLP_Research_Lab.Aerospace
             _plasticityConnection = new PlasticityConnection();
         }
 
+        /// <summary>
+        /// The in-process connection record. Nothing in this class contacts a
+        /// Plasticity service, so the record stays unset unless a later change
+        /// actually opens one.
+        /// </summary>
+        internal PlasticityConnection Connection => _plasticityConnection;
+
         public async Task InitializeAsync()
         {
             Console.WriteLine("[Plasticity Engine Integration] 🚀 Initializing Plasticity Engine Integration...");
@@ -84,12 +91,17 @@ namespace HB_NLP_Research_Lab.Aerospace
 
             try
             {
-                // Create 3D model in Plasticity
+                // Record the declared geometry. This does not generate a mesh.
                 await CreatePlasticityModelAsync(design, specs);
-                
-                // Generate revolutionary architecture
-                var revolutionaryEngine = await CreateRevolutionaryEngineAsync(design, specs);
-                design.RevolutionaryEngine = revolutionaryEngine;
+
+                // hybrid_engine is the HB-NLP concept label. The architecture
+                // factories do not measure that engine, and calling one would
+                // attach a different architecture. Any other unknown name still
+                // fails closed inside CreateRevolutionaryEngineAsync.
+                if (!IsDeclaredConceptType(specs.EngineType))
+                {
+                    design.RevolutionaryEngine = await CreateRevolutionaryEngineAsync(design, specs);
+                }
                 
                 // Setup digital twin
                 await SetupDigitalTwinAsync(design);
@@ -268,40 +280,34 @@ namespace HB_NLP_Research_Lab.Aerospace
             return _activeDesigns.Values.ToList();
         }
 
-        private async Task SetupPlasticityConnectionAsync()
-        {
-            _plasticityConnection = new PlasticityConnection
-            {
-                IsConnected = true,
-                Version = "25.2.2",
-                HardwareAcceleration = true,
-                RealTimeProcessing = true,
-                ApiEndpoint = "http://localhost:8080",
-                AuthenticationToken = "plasticity_auth_token_2025"
-            };
+        private static bool IsDeclaredConceptType(string? engineType) =>
+            string.Equals(engineType, "hybrid_engine", StringComparison.OrdinalIgnoreCase);
 
-            await Task.Delay(100); // Simulate connection setup
-            Console.WriteLine("[Plasticity Engine Integration] Plasticity connection established");
+        private Task SetupPlasticityConnectionAsync()
+        {
+            // No Plasticity service is contacted. A localhost URL, a product
+            // version, and a placeholder token are not a connection.
+            _plasticityConnection = new PlasticityConnection();
+            Console.WriteLine("[Plasticity Engine Integration] No Plasticity service is connected");
+            return Task.CompletedTask;
         }
 
-        private async Task CreatePlasticityModelAsync(PlasticityEngineDesign design, EngineDesignSpecs specs)
+        private Task CreatePlasticityModelAsync(PlasticityEngineDesign design, EngineDesignSpecs specs)
         {
-            // Simulate 3D model creation in Plasticity
-            await Task.Delay(500);
-            
+            // Geometry is copied from the design declaration. No mesh was
+            // generated, so quality and element counts stay unset. 0 means unmeasured.
             design.PlasticityModel = new PlasticityModel
             {
                 ModelId = Guid.NewGuid().ToString(),
                 Geometry = GenerateEngineGeometry(specs),
                 Materials = GenerateEngineMaterials(specs),
                 Constraints = GenerateEngineConstraints(specs),
-                Loads = GenerateEngineLoads(specs),
-                MeshQuality = "UltraHigh",
-                ElementCount = 5000000,
-                NodeCount = 10000000
+                Loads = GenerateEngineLoads(specs)
             };
 
-            Console.WriteLine($"[Plasticity Engine Integration] 3D model created: {design.PlasticityModel.ModelId}");
+            Console.WriteLine($"[Plasticity Engine Integration] Design record created: {design.PlasticityModel.ModelId}");
+            Console.WriteLine("[Plasticity Engine Integration] Mesh quality, element count, and node count were not measured");
+            return Task.CompletedTask;
         }
 
         private async Task<RevolutionaryEngine> CreateRevolutionaryEngineAsync(PlasticityEngineDesign design, EngineDesignSpecs specs)

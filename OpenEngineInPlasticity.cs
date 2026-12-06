@@ -155,9 +155,7 @@ namespace HB_NLP_Research_Lab
             
             Console.WriteLine($"✅ Engine opened in Plasticity: {plasticityDesign.Name}");
             Console.WriteLine($"   Model ID: {plasticityDesign.PlasticityModel?.ModelId}");
-            Console.WriteLine($"   Element Count: {plasticityDesign.PlasticityModel?.ElementCount:N0}");
-            Console.WriteLine($"   Node Count: {plasticityDesign.PlasticityModel?.NodeCount:N0}");
-            Console.WriteLine($"   Mesh Quality: {plasticityDesign.PlasticityModel?.MeshQuality}");
+            Console.WriteLine("   Mesh size and quality were not measured");
             Console.WriteLine();
 
             return plasticityDesign;
@@ -235,9 +233,7 @@ namespace HB_NLP_Research_Lab
 
             Console.WriteLine("🎨 Plasticity Integration:");
             Console.WriteLine($"   Model ID: {plasticityDesign.PlasticityModel?.ModelId}");
-            Console.WriteLine($"   Element Count: {plasticityDesign.PlasticityModel?.ElementCount:N0}");
-            Console.WriteLine($"   Node Count: {plasticityDesign.PlasticityModel?.NodeCount:N0}");
-            Console.WriteLine($"   Mesh Quality: {plasticityDesign.PlasticityModel?.MeshQuality}");
+            Console.WriteLine("   Mesh size and quality were not measured");
             Console.WriteLine($"   Status: {plasticityDesign.Status}");
             Console.WriteLine();
 
