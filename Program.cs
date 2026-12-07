@@ -374,7 +374,7 @@ namespace HB_NLP_Research_Lab
             Console.WriteLine("📊 Performance Metrics:");
             foreach (var metric in analysisResult.PerformanceMetrics)
             {
-                Console.WriteLine($"   {metric.Key}: {metric.Value:P}");
+                Console.WriteLine($"   {metric.Key}: {PerformanceMetricFormat.Format(metric.Key, metric.Value)}");
             }
 
             Console.WriteLine("\n✅ VALIDATION SUMMARY:");
