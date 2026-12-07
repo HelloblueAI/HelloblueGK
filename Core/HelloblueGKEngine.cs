@@ -485,20 +485,25 @@ namespace HB_NLP_Research_Lab.Core
 
             if (thermalResult != null)
             {
-                var efficiency = baseline.Efficiency > 0
-                    ? Math.Clamp(baseline.Efficiency, 0.0, 1.0)
-                    : 0.85;
-                thermalResult.HeatTransferEfficiency = efficiency * 100.0;
-
-                var temperature = 2500.0 + (efficiency * 1500.0);
-                if (baseline.ChamberPressure > 0)
+                // A stored efficiency that is not positive was not measured. Substituting
+                // 0.85 published cooling efficiency 0.85 and a synthesized temperature.
+                // Simulations persist both. 0 means unmeasured.
+                if (baseline.Efficiency > 0)
                 {
-                    temperature *= Math.Clamp(baseline.ChamberPressure / 250.0, 0.5, 1.5);
+                    var efficiency = Math.Clamp(baseline.Efficiency, 0.0, 1.0);
+                    thermalResult.HeatTransferEfficiency = efficiency * 100.0;
+
+                    var temperature = 2500.0 + (efficiency * 1500.0);
+                    if (baseline.ChamberPressure > 0)
+                    {
+                        temperature *= Math.Clamp(baseline.ChamberPressure / 250.0, 0.5, 1.5);
+                    }
+
+                    thermalResult.MaxTemperature = temperature;
+                    thermalResult.TemperatureDistribution["chamber"] = temperature;
+                    thermalResult.TemperatureDistribution["nozzle"] = temperature * 0.8;
                 }
 
-                thermalResult.MaxTemperature = temperature;
-                thermalResult.TemperatureDistribution["chamber"] = temperature;
-                thermalResult.TemperatureDistribution["nozzle"] = temperature * 0.8;
                 if (baseline.Thrust > 0)
                 {
                     thermalResult.HeatTransferRate = baseline.Thrust * 2.5;
