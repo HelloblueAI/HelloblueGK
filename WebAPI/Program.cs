@@ -1,25 +1,25 @@
 using System.Text;
-using HB_NLP_Research_Lab.Core;
+using FluentValidation;
+using FluentValidation.AspNetCore;
 using HB_NLP_Research_Lab.Certification;
+using HB_NLP_Research_Lab.Core;
+using HB_NLP_Research_Lab.WebAPI.Authorization;
+using HB_NLP_Research_Lab.WebAPI.Configuration;
 using HB_NLP_Research_Lab.WebAPI.Data;
 using HB_NLP_Research_Lab.WebAPI.Data.Repositories;
+using HB_NLP_Research_Lab.WebAPI.Extensions;
 using HB_NLP_Research_Lab.WebAPI.Middleware;
-using HB_NLP_Research_Lab.WebAPI.Services;
 using HB_NLP_Research_Lab.WebAPI.Scripts;
+using HB_NLP_Research_Lab.WebAPI.Services;
+using HB_NLP_Research_Lab.WebAPI.Validators;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi.Models;
-using Prometheus;
-using FluentValidation;
-using FluentValidation.AspNetCore;
-using HB_NLP_Research_Lab.WebAPI.Validators;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.HttpOverrides;
-using HB_NLP_Research_Lab.WebAPI.Authorization;
-using HB_NLP_Research_Lab.WebAPI.Configuration;
-using HB_NLP_Research_Lab.WebAPI.Extensions;
 using Npgsql;
+using Prometheus;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -83,7 +83,7 @@ builder.Services.AddSwaggerGen(c =>
         // For non-versioned endpoints, include them in v1
         return docName == "v1";
     });
-    
+
     c.SwaggerDoc("v1", new OpenApiInfo
     {
         Title = "HelloblueGK Aerospace Engine Simulation API",
@@ -141,19 +141,19 @@ builder.Services.AddSwaggerGen(c =>
                         .Replace("\\", "_");
 
         // Additional validation: ensure filename contains only safe characters
-        if (!Path.IsPathRooted(xmlFile) && 
+        if (!Path.IsPathRooted(xmlFile) &&
             !xmlFile.Contains(Path.DirectorySeparatorChar) &&
             !xmlFile.Contains(Path.AltDirectorySeparatorChar) &&
             !xmlFile.Contains("..") &&
             xmlFile.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
         {
             var xmlPath = Path.Combine(AppContext.BaseDirectory, xmlFile);
-            
+
             // Security: Ensure the resolved path is within the base directory (prevent path traversal)
             var baseDir = Path.GetFullPath(AppContext.BaseDirectory);
             var resolvedPath = Path.GetFullPath(xmlPath);
-            
-            if (resolvedPath.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase) && 
+
+            if (resolvedPath.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase) &&
                 File.Exists(resolvedPath))
             {
                 c.IncludeXmlComments(resolvedPath);
@@ -307,6 +307,8 @@ builder.Services.AddSingleton<RateLimitingService>();
 builder.Services.AddSingleton<IBackgroundWorkQueue, BoundedBackgroundWorkQueue>();
 builder.Services.AddSingleton<StructuredLoggingService>();
 builder.Services.AddSingleton<ConfigurationValidationService>();
+builder.Services.AddSingleton<StartupReadinessState>();
+builder.Services.AddSingleton<IApplicationStartupWork, DefaultApplicationStartupWork>();
 builder.Services.AddSingleton<AdvancedHealthCheckService>();
 builder.Services.AddSingleton<HelloblueGKEngine>();
 builder.Services.AddSingleton<AdvancedAIOptimizationEngine>();
@@ -321,7 +323,7 @@ builder.Services.AddLogging(loggingBuilder =>
 {
     loggingBuilder.AddConsole();
     loggingBuilder.SetMinimumLevel(LogLevel.Information);
-    
+
     // Suppress Data Protection warnings for containerized stateless APIs
     // These warnings are expected and harmless - keys are ephemeral by design
     loggingBuilder.AddFilter("Microsoft.AspNetCore.DataProtection", LogLevel.Warning);
@@ -333,71 +335,12 @@ builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
 
 var app = builder.Build();
 
-// Apply EF migrations when present; otherwise create schema from the current model.
-using (var scope = app.Services.CreateScope())
-{
-    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
-    var dbContext = scope.ServiceProvider.GetRequiredService<HelloblueGKDbContext>();
-    var requirementsContext = scope.ServiceProvider.GetRequiredService<RequirementsDbContext>();
-    var problemReportContext = scope.ServiceProvider.GetRequiredService<ProblemReportDbContext>();
-    var configurationContext = scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>();
-    var testCoverageContext = scope.ServiceProvider.GetRequiredService<TestCoverageDbContext>();
-    var codeReviewContext = scope.ServiceProvider.GetRequiredService<CodeReviewDbContext>();
-
-    try
-    {
-        await DatabaseInitializer.InitializeAsync(dbContext, logger);
-
-        try
-        {
-            await CertificationDatabaseInitializer.InitializeAllAsync(
-                requirementsContext,
-                problemReportContext,
-                configurationContext,
-                testCoverageContext,
-                codeReviewContext,
-                logger);
-            logger.LogInformation("Flight Software Certification systems initialization completed");
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Failed to initialize certification databases: {Error}", ex.Message);
-        }
-
-        try
-        {
-            await EngineSeeder.SeedEnginesAsync(dbContext, logger);
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Failed to seed engines: {Error}", ex.Message);
-        }
-    }
-    catch (Exception ex)
-    {
-        logger.LogError(
-            ex,
-            "Failed to initialize database: {Error}. The application will continue, but database operations may fail.",
-            ex.Message);
-    }
-
-    // In-process workers do not survive restarts. Default age is Zero (immediate
-    // fail-close). Multi-replica shared-DB deploys must set
-    // BackgroundWork:InterruptedJobMinimumAge (e.g. 00:30:00) so rolling deploys
-    // do not kill jobs still executing on peer replicas.
-    // Reconciliation failure is readiness-fatal: do not serve with unknown in-flight jobs.
-    var interruptedJobMinimumAge = app.Configuration.GetValue(
-        "BackgroundWork:InterruptedJobMinimumAge",
-        TimeSpan.Zero);
-    await BackgroundJobReconciliation.ReconcileInterruptedJobsAsync(
-        dbContext,
-        logger,
-        interruptedJobMinimumAge);
-}
-
 // Configure the HTTP request pipeline
 
 app.UseForwardedHeaders();
+
+// Liveness (/Health) is allowed through while startup initialization runs after app.StartAsync().
+app.UseStartupReadiness();
 
 // Security headers middleware (must be early in pipeline)
 app.Use(async (context, next) =>
@@ -408,7 +351,7 @@ app.Use(async (context, next) =>
     context.Response.Headers.Append("X-XSS-Protection", "1; mode=block");
     context.Response.Headers.Append("Referrer-Policy", "strict-origin-when-cross-origin");
     context.Response.Headers.Append("Content-Security-Policy", "default-src 'self'");
-    
+
     await next();
 });
 
@@ -541,7 +484,23 @@ Console.WriteLine("🏥 Health Check: http://localhost:5000/Health");
 Console.WriteLine("📊 Prometheus Metrics: http://localhost:5000/metrics");
 Console.WriteLine("🔐 Authentication: http://localhost:5000/swagger -> Auth endpoints");
 
-app.Run();
+var startupLogger = app.Services.GetRequiredService<ILogger<Program>>();
+await app.StartAsync();
+
+try
+{
+    var startupWork = app.Services.GetRequiredService<IApplicationStartupWork>();
+    await startupWork.RunAsync(app);
+    app.Services.GetRequiredService<StartupReadinessState>().MarkReady();
+}
+catch (Exception ex)
+{
+    startupLogger.LogCritical(ex, "Application startup initialization failed; shutting down");
+    await app.StopAsync();
+    throw;
+}
+
+await app.WaitForShutdownAsync();
 
 static bool IsSwaggerRequest(PathString path, bool swaggerUiAtApplicationRoot)
 {
