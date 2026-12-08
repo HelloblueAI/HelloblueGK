@@ -277,11 +277,11 @@ namespace HB_NLP_Research_Lab.Aerospace
             };
 
             var simulation = await _plasticityIntegration.RunRealTimeSimulationAsync(designId, simulationParams);
-            
+
             Console.WriteLine("[HB-NLP Engine] ✅ Real-time simulation completed");
-            Console.WriteLine($"[HB-NLP Engine] Simulation Time: {simulation.SimulationTime:F1} seconds");
-            Console.WriteLine($"[HB-NLP Engine] Frame Rate: {simulation.PerformanceMetrics.FrameRate:F0} FPS");
-            
+            Console.WriteLine("[HB-NLP Engine] No frame rate, latency, accuracy, or flow sample is reported.");
+            _ = simulation;
+
             return simulation;
         }
 
