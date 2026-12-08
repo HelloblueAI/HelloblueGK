@@ -80,11 +80,13 @@ namespace HB_NLP_Research_Lab.Models
         public double ConvergenceRate { get; set; }
         public double Accuracy { get; set; }
         public double HardwareUtilization { get; set; }
-        public double ComputationSpeed { get; set; } = 1.5e12; // 1.5 TFLOPS
-        public double MemoryBandwidth { get; set; } = 1008; // GB/s
-        public double Latency { get; set; } = 0.001; // 1ms
-        public double Throughput { get; set; } = 1000; // simulations/second
-        public double Efficiency { get; set; } = 0.95;
+        // Unset means unmeasured. A new result used to claim 1.5 TFLOPS, 1008 GB/s,
+        // 1 ms latency, 1000 simulations/second, and 95% efficiency with no device sample.
+        public double ComputationSpeed { get; set; }
+        public double MemoryBandwidth { get; set; }
+        public double Latency { get; set; }
+        public double Throughput { get; set; }
+        public double Efficiency { get; set; }
     }
 
     /// <summary>
