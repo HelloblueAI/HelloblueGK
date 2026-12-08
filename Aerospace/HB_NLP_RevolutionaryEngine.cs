@@ -220,7 +220,7 @@ namespace HB_NLP_Research_Lab.Aerospace
             
             Console.WriteLine($"[HB-NLP Engine] ✅ Engine opened in Plasticity: {plasticityDesign.Name}");
             Console.WriteLine($"[HB-NLP Engine] Model ID: {plasticityDesign.PlasticityModel?.ModelId}");
-            Console.WriteLine($"[HB-NLP Engine] Element Count: {plasticityDesign.PlasticityModel?.ElementCount:N0}");
+            Console.WriteLine("[HB-NLP Engine] Mesh size and quality were not measured");
             
             return plasticityDesign;
         }
