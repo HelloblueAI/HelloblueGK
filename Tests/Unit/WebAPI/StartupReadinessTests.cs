@@ -62,7 +62,7 @@ public sealed class StartupReadinessTests
     }
 
     [Fact]
-    public async Task StartupInitializationFailure_NeverMarksReadyAndBlocksNonHealthRoutes()
+    public async Task StartupInitializationFailure_NeverMarksReadyAndDoesNotServeNonHealthRoutes()
     {
         var startupWork = new FailingApplicationStartupWork();
         await using var factory = CreateFactory(startupWork, Environments.Production);
@@ -72,13 +72,40 @@ public sealed class StartupReadinessTests
             AllowAutoRedirect = false
         });
 
-        await Task.Delay(TimeSpan.FromMilliseconds(250));
+        await startupWork.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
         var readiness = factory.Services.GetRequiredService<StartupReadinessState>();
         readiness.IsReady.Should().BeFalse();
 
-        var root = await client.GetAsync("/");
-        root.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        var rootWhilePending = await client.GetAsync("/");
+        rootWhilePending.StatusCode.Should().NotBe(HttpStatusCode.OK);
+        rootWhilePending.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+
+        var fault = await startupWork.Faulted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        fault.Should().BeOfType<InvalidOperationException>();
+        readiness.IsReady.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task HostShutdownDuringStartup_DoesNotMarkReady()
+    {
+        var startupWork = new BlockingApplicationStartupWork();
+        await using var factory = CreateFactory(startupWork, Environments.Production);
+
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        (await client.GetAsync("/Health")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.GetAsync("/")).StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+
+        var lifetime = factory.Services.GetRequiredService<IHostApplicationLifetime>();
+        lifetime.StopApplication();
+
+        await startupWork.WaitForCompletionAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        factory.Services.GetRequiredService<StartupReadinessState>().IsReady.Should().BeFalse();
     }
 
     private static StartupReadinessTestFactory CreateFactory(
@@ -97,9 +124,7 @@ public sealed class StartupReadinessTests
         {
             _environmentName = environmentName;
             _startupWork = startupWork;
-            _databasePath = Path.Combine(
-                Path.GetTempPath(),
-                $"hellobluegk-readiness-{Guid.NewGuid():N}.db");
+            _databasePath = Path.Join(Path.GetTempPath(), $"hellobluegk-readiness-{Guid.NewGuid():N}.db");
 
             foreach (var (key, value) in CreateConfigurationValues())
             {
@@ -186,7 +211,19 @@ public sealed class StartupReadinessTests
 
     private sealed class FailingApplicationStartupWork : IApplicationStartupWork
     {
-        public Task RunAsync(WebApplication app, CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException("Simulated readiness-fatal startup failure.");
+        public TaskCompletionSource Started { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource<Exception> Faulted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task RunAsync(WebApplication app, CancellationToken cancellationToken = default)
+        {
+            Started.TrySetResult();
+
+            var failure = new InvalidOperationException("Simulated readiness-fatal startup failure.");
+            Faulted.TrySetResult(failure);
+            throw failure;
+        }
     }
 }

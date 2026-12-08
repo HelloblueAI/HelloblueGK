@@ -485,13 +485,26 @@ Console.WriteLine("📊 Prometheus Metrics: http://localhost:5000/metrics");
 Console.WriteLine("🔐 Authentication: http://localhost:5000/swagger -> Auth endpoints");
 
 var startupLogger = app.Services.GetRequiredService<ILogger<Program>>();
+var applicationStopping = app.Lifetime.ApplicationStopping;
 await app.StartAsync();
 
 try
 {
-    var startupWork = app.Services.GetRequiredService<IApplicationStartupWork>();
-    await startupWork.RunAsync(app);
-    app.Services.GetRequiredService<StartupReadinessState>().MarkReady();
+    if (!applicationStopping.IsCancellationRequested)
+    {
+        var startupWork = app.Services.GetRequiredService<IApplicationStartupWork>();
+        await startupWork.RunAsync(app, applicationStopping);
+    }
+
+    if (!applicationStopping.IsCancellationRequested)
+    {
+        app.Services.GetRequiredService<StartupReadinessState>().MarkReady();
+    }
+}
+catch (OperationCanceledException) when (applicationStopping.IsCancellationRequested)
+{
+    startupLogger.LogInformation(
+        "Application startup initialization was cancelled because the host is stopping.");
 }
 catch (Exception ex)
 {

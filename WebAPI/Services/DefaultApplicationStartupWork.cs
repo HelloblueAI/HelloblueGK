@@ -9,6 +9,8 @@ public sealed class DefaultApplicationStartupWork : IApplicationStartupWork
 {
     public async Task RunAsync(WebApplication app, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         using var scope = app.Services.CreateScope();
         var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
         var dbContext = scope.ServiceProvider.GetRequiredService<HelloblueGKDbContext>();
@@ -20,7 +22,7 @@ public sealed class DefaultApplicationStartupWork : IApplicationStartupWork
 
         try
         {
-            await DatabaseInitializer.InitializeAsync(dbContext, logger);
+            await DatabaseInitializer.InitializeAsync(dbContext, logger, cancellationToken);
 
             try
             {
@@ -30,7 +32,8 @@ public sealed class DefaultApplicationStartupWork : IApplicationStartupWork
                     configurationContext,
                     testCoverageContext,
                     codeReviewContext,
-                    logger);
+                    logger,
+                    cancellationToken);
                 logger.LogInformation("Flight Software Certification systems initialization completed");
             }
             catch (Exception ex)
@@ -40,7 +43,7 @@ public sealed class DefaultApplicationStartupWork : IApplicationStartupWork
 
             try
             {
-                await EngineSeeder.SeedEnginesAsync(dbContext, logger);
+                await EngineSeeder.SeedEnginesAsync(dbContext, logger, cancellationToken);
             }
             catch (Exception ex)
             {
