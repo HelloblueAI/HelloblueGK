@@ -55,7 +55,7 @@ namespace HB_NLP_Research_Lab
 
                 Console.WriteLine("╔══════════════════════════════════════════════════════════════╗");
                 Console.WriteLine("║                    ENGINE DESIGN COMPLETED                 ║");
-                Console.WriteLine("║              Ready for Plasticity Integration               ║");
+                Console.WriteLine("║              No Plasticity session was opened               ║");
                 Console.WriteLine("╚══════════════════════════════════════════════════════════════╝");
             }
             catch (Exception ex)
@@ -144,16 +144,16 @@ namespace HB_NLP_Research_Lab
 
         private async Task<PlasticityEngineDesign> OpenEngineInPlasticityAsync()
         {
-            Console.WriteLine("🎨 Opening Engine Design in Plasticity...");
-            Console.WriteLine("   Creating 3D model with advanced geometry");
-            Console.WriteLine("   Setting up materials and properties");
-            Console.WriteLine("   Configuring boundary conditions");
-            Console.WriteLine("   Preparing for real-time simulation");
+            Console.WriteLine("🎨 Recording the declared geometry...");
+            Console.WriteLine("   Diameters and lengths are copied. Complex geometry and an adaptive mesh are not declared");
+            Console.WriteLine("   Material names stay. Density, conductivity, strength, and temperature limits were not measured");
+            Console.WriteLine("   No mounting or symmetry boundary condition was declared");
+            Console.WriteLine("   This step does not start a simulation");
             Console.WriteLine();
 
             var plasticityDesign = await _revolutionaryEngine.OpenInPlasticityAsync();
             
-            Console.WriteLine($"✅ Engine opened in Plasticity: {plasticityDesign.Name}");
+            Console.WriteLine($"✅ Design record stored: {plasticityDesign.Name}");
             Console.WriteLine($"   Model ID: {plasticityDesign.PlasticityModel?.ModelId}");
             Console.WriteLine("   Mesh size and quality were not measured");
             Console.WriteLine();
@@ -231,9 +231,10 @@ namespace HB_NLP_Research_Lab
             _ = simulation;
             Console.WriteLine();
 
-            Console.WriteLine("🎨 Plasticity Integration:");
+            Console.WriteLine("🎨 Plasticity record:");
             Console.WriteLine($"   Model ID: {plasticityDesign.PlasticityModel?.ModelId}");
             Console.WriteLine("   Mesh size and quality were not measured");
+            Console.WriteLine("   Complex geometry, adaptive mesh, and boundary conditions were not declared");
             Console.WriteLine($"   Status: {plasticityDesign.Status}");
             Console.WriteLine();
 

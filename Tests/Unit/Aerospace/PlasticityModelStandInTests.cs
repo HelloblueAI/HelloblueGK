@@ -57,6 +57,9 @@ public class PlasticityModelStandInTests
         design.PlasticityModel.ElementCount.Should().Be(0);
         design.PlasticityModel.NodeCount.Should().Be(0);
         design.PlasticityModel.Geometry.ChamberDiameter.Should().Be(0.65);
+        design.PlasticityModel.Geometry.ComplexGeometry.Should().BeFalse();
+        design.PlasticityModel.Geometry.AdaptiveMesh.Should().BeFalse();
+        design.PlasticityModel.Constraints.Should().BeEmpty();
         design.Specifications.Thrust.Should().Be(3_500_000);
     }
 
@@ -78,6 +81,10 @@ public class PlasticityModelStandInTests
         opened.PlasticityModel.NodeCount.Should().Be(0);
         opened.PlasticityModel.Geometry.ChamberDiameter.Should().Be(declared.ChamberDiameter);
         opened.PlasticityModel.Geometry.ExpansionRatio.Should().Be(declared.ExpansionRatio);
+        opened.PlasticityModel.Geometry.ComplexGeometry.Should().BeFalse();
+        opened.PlasticityModel.Geometry.AdaptiveMesh.Should().BeFalse();
+        opened.PlasticityModel.Constraints.Should().BeEmpty();
+        declared.ComplexGeometry.Should().BeTrue();
         opened.Specifications.Thrust.Should().Be(declared.Thrust);
         opened.Specifications.SpecificImpulse.Should().Be(declared.SpecificImpulse);
     }

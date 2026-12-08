@@ -210,7 +210,7 @@ namespace HB_NLP_Research_Lab.Aerospace
             if (_engineDesign == null)
                 throw new InvalidOperationException("Engine design not created yet");
 
-            Console.WriteLine("[HB-NLP Engine] 🔄 Opening engine design in Plasticity...");
+            Console.WriteLine("[HB-NLP Engine] Recording the declared geometry...");
 
             // Convert to Plasticity format
             var plasticitySpecs = ConvertToPlasticitySpecs(_engineDesign);
@@ -218,9 +218,10 @@ namespace HB_NLP_Research_Lab.Aerospace
             var designId = "hb_nlp_engine_001";
             var plasticityDesign = await _plasticityIntegration.CreateEngineDesignAsync(designId, plasticitySpecs);
             
-            Console.WriteLine($"[HB-NLP Engine] ✅ Engine opened in Plasticity: {plasticityDesign.Name}");
+            Console.WriteLine($"[HB-NLP Engine] Design record stored: {plasticityDesign.Name}");
             Console.WriteLine($"[HB-NLP Engine] Model ID: {plasticityDesign.PlasticityModel?.ModelId}");
             Console.WriteLine("[HB-NLP Engine] Mesh size and quality were not measured");
+            Console.WriteLine("[HB-NLP Engine] Complex geometry, adaptive mesh, and boundary conditions were not declared");
             
             return plasticityDesign;
         }
