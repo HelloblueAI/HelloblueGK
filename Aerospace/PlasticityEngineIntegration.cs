@@ -457,25 +457,20 @@ namespace HB_NLP_Research_Lab.Aerospace
 
         private List<EngineMaterial> GenerateEngineMaterials(EngineDesignSpecs specs)
         {
+            // Region labels stay. Density, conductivity, yield strength, and the
+            // temperature limit are not measured here. 0 means unmeasured.
+            _ = specs;
             return new List<EngineMaterial>
             {
                 new EngineMaterial
                 {
                     Name = "Chamber Material",
-                    Type = "High-Temperature Alloy",
-                    Density = 8000.0,
-                    ThermalConductivity = 25.0,
-                    YieldStrength = 1200.0,
-                    TemperatureLimit = 3500.0
+                    Type = "High-Temperature Alloy"
                 },
                 new EngineMaterial
                 {
                     Name = "Nozzle Material",
-                    Type = "Carbon-Carbon Composite",
-                    Density = 1800.0,
-                    ThermalConductivity = 15.0,
-                    YieldStrength = 800.0,
-                    TemperatureLimit = 3200.0
+                    Type = "Carbon-Carbon Composite"
                 }
             };
         }
@@ -513,7 +508,8 @@ namespace HB_NLP_Research_Lab.Aerospace
                 new EngineLoad
                 {
                     Type = "Thermal",
-                    Magnitude = 3500.0, // Kelvin
+                    // No wall temperature was solved. 0 means unmeasured.
+                    Magnitude = 0,
                     Direction = new Vector3(0, 0, 0),
                     Location = "Chamber Wall"
                 },
@@ -529,14 +525,16 @@ namespace HB_NLP_Research_Lab.Aerospace
 
         private EngineGeometry GenerateOptimizedGeometry(Dictionary<string, double> optimizedParameters)
         {
+            // A missing optimizer entry is not a nozzle. Present keys are kept.
+            // 0 means that dimension was not optimized.
             return new EngineGeometry
             {
-                ChamberDiameter = optimizedParameters.GetValueOrDefault("ChamberDiameter", 0.5),
-                ChamberLength = optimizedParameters.GetValueOrDefault("ChamberLength", 1.0),
-                ThroatDiameter = optimizedParameters.GetValueOrDefault("ThroatDiameter", 0.1),
-                ExitDiameter = optimizedParameters.GetValueOrDefault("ExitDiameter", 2.5),
-                ExpansionRatio = optimizedParameters.GetValueOrDefault("ExpansionRatio", 25.5),
-                NozzleLength = optimizedParameters.GetValueOrDefault("NozzleLength", 2.0),
+                ChamberDiameter = optimizedParameters.GetValueOrDefault("ChamberDiameter"),
+                ChamberLength = optimizedParameters.GetValueOrDefault("ChamberLength"),
+                ThroatDiameter = optimizedParameters.GetValueOrDefault("ThroatDiameter"),
+                ExitDiameter = optimizedParameters.GetValueOrDefault("ExitDiameter"),
+                ExpansionRatio = optimizedParameters.GetValueOrDefault("ExpansionRatio"),
+                NozzleLength = optimizedParameters.GetValueOrDefault("NozzleLength"),
                 ComplexGeometry = true,
                 AdaptiveMesh = true
             };
