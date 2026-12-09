@@ -76,8 +76,10 @@ namespace HB_NLP_Research_Lab.Aerospace
                     Type = "AI-Driven Real-Time Adaptation",
                     // 100 Hz was stamped. Nothing was measured.
                     AdaptationRate = 0,
-                    LearningCapability = true,
-                    PredictiveAdjustment = true
+                    // Learning and predictive adjustment were stamped present.
+                    // Nothing was measured. false means not attested.
+                    LearningCapability = false,
+                    PredictiveAdjustment = false
                 }
             };
             
@@ -112,10 +114,13 @@ namespace HB_NLP_Research_Lab.Aerospace
                 InnovationLevel = 0,
                 Modules = new List<EngineModule>
                 {
-                    new EngineModule { Type = "Propulsion Module", Standardized = true, Interchangeable = true },
-                    new EngineModule { Type = "Cooling Module", Standardized = true, Interchangeable = true },
-                    new EngineModule { Type = "Control Module", Standardized = true, Interchangeable = true },
-                    new EngineModule { Type = "Power Module", Standardized = true, Interchangeable = true }
+                    // Module names stay. Standardized and interchangeable were stamped
+                    // present. Nothing was measured, and a request for standardized
+                    // components is not a result. false means not attested.
+                    new EngineModule { Type = "Propulsion Module", Standardized = false, Interchangeable = false },
+                    new EngineModule { Type = "Cooling Module", Standardized = false, Interchangeable = false },
+                    new EngineModule { Type = "Control Module", Standardized = false, Interchangeable = false },
+                    new EngineModule { Type = "Power Module", Standardized = false, Interchangeable = false }
                 },
                 AssemblySystem = new ModularAssemblySystem
                 {
@@ -170,7 +175,9 @@ namespace HB_NLP_Research_Lab.Aerospace
                     // 1 ms and 99.9% synchronization were stamped. Nothing was measured.
                     ResponseTime = 0,
                     SynchronizationAccuracy = 0,
-                    FailureRedundancy = true
+                    // Failure redundancy was stamped present. Nothing was measured,
+                    // and a request for redundancy is not a result. false means not attested.
+                    FailureRedundancy = false
                 },
                 // 2 MN and 98% coordination efficiency were stamped. Nothing was measured.
                 TotalThrust = 0,
@@ -208,7 +215,9 @@ namespace HB_NLP_Research_Lab.Aerospace
                     PowerOutput = 0,
                     Efficiency = 0,
                     BatteryCapacity = 0,
-                    RegenerativeBraking = true
+                    // Regenerative braking was stamped present. Nothing was measured,
+                    // and a request for it is not a result. false means not attested.
+                    RegenerativeBraking = false
                 },
                 CombustionSystem = new AdvancedCombustionSystem
                 {
@@ -216,7 +225,9 @@ namespace HB_NLP_Research_Lab.Aerospace
                     Thrust = 0,
                     Efficiency = 0,
                     FuelType = "Methane/LOX",
-                    HybridMode = true
+                    // Hybrid mode was stamped present. The architecture name stays.
+                    // Nothing was measured. false means not attested.
+                    HybridMode = false
                 },
                 PowerManagement = new IntelligentPowerManagement
                 {
@@ -224,7 +235,9 @@ namespace HB_NLP_Research_Lab.Aerospace
                     OptimizationAlgorithm = "Real-Time Load Balancing",
                     // 97% efficiency was stamped. Nothing was measured.
                     Efficiency = 0,
-                    AdaptiveControl = true
+                    // Adaptive control was stamped present. Nothing was measured.
+                    // false means not attested.
+                    AdaptiveControl = false
                 },
                 // 94% hybrid efficiency was stamped. Nothing was measured.
                 HybridEfficiency = 0
@@ -272,9 +285,13 @@ namespace HB_NLP_Research_Lab.Aerospace
                 },
                 SafetySystems = new NuclearSafetySystems
                 {
-                    EmergencyShutdown = true,
-                    RadiationMonitoring = true,
-                    ContainmentVessel = true,
+                    // Emergency shutdown, radiation monitoring, and a containment
+                    // vessel were stamped present. Nothing was measured, and a
+                    // request for emergency systems is not evidence they exist.
+                    // false means not attested.
+                    EmergencyShutdown = false,
+                    RadiationMonitoring = false,
+                    ContainmentVessel = false,
                     // A safety factor of 10 was stamped. Nothing was measured.
                     SafetyFactor = 0
                 },
@@ -514,7 +531,9 @@ namespace HB_NLP_Research_Lab.Aerospace
                 // 99.9% accuracy were stamped. 0 means unmeasured.
                 ResponseTime = 0,
                 SynchronizationAccuracy = 0,
-                FailureRedundancy = true
+                // Failure redundancy was stamped present. Nothing was measured.
+                // false means not attested.
+                FailureRedundancy = false
             };
         }
         public string Type { get; set; } = string.Empty;
