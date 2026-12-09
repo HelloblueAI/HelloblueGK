@@ -8,8 +8,9 @@ namespace HelloblueGK.Tests.Unit.Aerospace;
 
 /// <summary>
 /// The five architecture factories used to publish thrust, power, efficiency,
-/// timing, and safety figures. Nothing was measured, and a request target is
-/// not a result, so those fields stay unset. Type and material-name labels stay.
+/// timing, safety figures, and capability flags. Nothing was measured, and a
+/// request target is not a result, so those fields stay unset. Type and
+/// material-name labels stay.
 /// PlasticityEngineIntegration.CreateEngineDesignAsync returns these records.
 /// </summary>
 public class RevolutionaryArchitecturePerformanceStandInTests
@@ -43,8 +44,8 @@ public class RevolutionaryArchitecturePerformanceStandInTests
         engine.MorphingMechanism.Reliability.Should().Be(0);
         engine.AdaptiveControl.Type.Should().Be("AI-Driven Real-Time Adaptation");
         engine.AdaptiveControl.AdaptationRate.Should().Be(0);
-        engine.AdaptiveControl.LearningCapability.Should().BeTrue();
-        engine.AdaptiveControl.PredictiveAdjustment.Should().BeTrue();
+        engine.AdaptiveControl.LearningCapability.Should().BeFalse();
+        engine.AdaptiveControl.PredictiveAdjustment.Should().BeFalse();
     }
 
     [Fact]
@@ -53,7 +54,7 @@ public class RevolutionaryArchitecturePerformanceStandInTests
         var specs = new ModularSystemSpecs
         {
             ModuleCount = 3,
-            StandardizedComponents = false,
+            StandardizedComponents = true,
             TargetAssemblyTime = TimeSpan.FromMinutes(17),
             AutomationLevel = 0.42
         };
@@ -68,7 +69,7 @@ public class RevolutionaryArchitecturePerformanceStandInTests
             "Cooling Module",
             "Control Module",
             "Power Module");
-        engine.Modules.Should().OnlyContain(module => module.Standardized && module.Interchangeable);
+        engine.Modules.Should().OnlyContain(module => !module.Standardized && !module.Interchangeable);
         engine.AssemblySystem.AssemblyTime.Should().Be(TimeSpan.Zero);
         engine.AssemblySystem.DisassemblyTime.Should().Be(TimeSpan.Zero);
         engine.AssemblySystem.AutomationLevel.Should().Be(0);
@@ -85,7 +86,7 @@ public class RevolutionaryArchitecturePerformanceStandInTests
             EngineCount = 2,
             TotalThrust = 9_000_000,
             CoordinationAccuracy = 0.5,
-            RedundancyRequired = false
+            RedundancyRequired = true
         };
 
         var created = await new RevolutionaryEngineArchitectures()
@@ -104,7 +105,7 @@ public class RevolutionaryArchitecturePerformanceStandInTests
         engine.CoordinationSystem.CoordinationAlgorithm.Should().Be("Neural Network Optimization");
         engine.CoordinationSystem.ResponseTime.Should().Be(0);
         engine.CoordinationSystem.SynchronizationAccuracy.Should().Be(0);
-        engine.CoordinationSystem.FailureRedundancy.Should().BeTrue();
+        engine.CoordinationSystem.FailureRedundancy.Should().BeFalse();
         engine.TotalThrust.Should().Be(0);
         engine.CoordinationEfficiency.Should().Be(0);
     }
@@ -118,7 +119,7 @@ public class RevolutionaryArchitecturePerformanceStandInTests
         engine.CoordinationSystem.CoordinationAlgorithm.Should().Be("Neural Network Optimization");
         engine.CoordinationSystem.ResponseTime.Should().Be(0);
         engine.CoordinationSystem.SynchronizationAccuracy.Should().Be(0);
-        engine.CoordinationSystem.FailureRedundancy.Should().BeTrue();
+        engine.CoordinationSystem.FailureRedundancy.Should().BeFalse();
         engine.TotalThrust.Should().Be(0);
         engine.CoordinationEfficiency.Should().Be(0);
         engine.Engines.Should().BeEmpty();
@@ -132,7 +133,7 @@ public class RevolutionaryArchitecturePerformanceStandInTests
             ElectricPower = 42,
             CombustionThrust = 42,
             BatteryCapacity = 42,
-            RegenerativeCapability = false
+            RegenerativeCapability = true
         };
 
         var created = await new RevolutionaryEngineArchitectures()
@@ -143,15 +144,15 @@ public class RevolutionaryArchitecturePerformanceStandInTests
         engine.ElectricSystem.PowerOutput.Should().Be(0);
         engine.ElectricSystem.Efficiency.Should().Be(0);
         engine.ElectricSystem.BatteryCapacity.Should().Be(0);
-        engine.ElectricSystem.RegenerativeBraking.Should().BeTrue();
+        engine.ElectricSystem.RegenerativeBraking.Should().BeFalse();
         engine.CombustionSystem.Thrust.Should().Be(0);
         engine.CombustionSystem.Efficiency.Should().Be(0);
         engine.CombustionSystem.FuelType.Should().Be("Methane/LOX");
-        engine.CombustionSystem.HybridMode.Should().BeTrue();
+        engine.CombustionSystem.HybridMode.Should().BeFalse();
         engine.PowerManagement.Type.Should().Be("AI-Driven Power Distribution");
         engine.PowerManagement.OptimizationAlgorithm.Should().Be("Real-Time Load Balancing");
         engine.PowerManagement.Efficiency.Should().Be(0);
-        engine.PowerManagement.AdaptiveControl.Should().BeTrue();
+        engine.PowerManagement.AdaptiveControl.Should().BeFalse();
         engine.HybridEfficiency.Should().Be(0);
     }
 
@@ -163,7 +164,7 @@ public class RevolutionaryArchitecturePerformanceStandInTests
             ReactorPower = 42,
             FuelType = "Thorium",
             SafetyFactor = 3,
-            EmergencySystems = false
+            EmergencySystems = true
         };
 
         var created = await new RevolutionaryEngineArchitectures()
@@ -179,9 +180,9 @@ public class RevolutionaryArchitecturePerformanceStandInTests
         engine.ThermalPropulsion.SpecificImpulse.Should().Be(0);
         engine.ThermalPropulsion.Propellant.Should().Be("Hydrogen");
         engine.ThermalPropulsion.ThermalEfficiency.Should().Be(0);
-        engine.SafetySystems.EmergencyShutdown.Should().BeTrue();
-        engine.SafetySystems.RadiationMonitoring.Should().BeTrue();
-        engine.SafetySystems.ContainmentVessel.Should().BeTrue();
+        engine.SafetySystems.EmergencyShutdown.Should().BeFalse();
+        engine.SafetySystems.RadiationMonitoring.Should().BeFalse();
+        engine.SafetySystems.ContainmentVessel.Should().BeFalse();
         engine.SafetySystems.SafetyFactor.Should().Be(0);
         engine.NuclearEfficiency.Should().Be(0);
     }
