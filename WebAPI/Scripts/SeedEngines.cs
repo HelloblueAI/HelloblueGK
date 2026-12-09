@@ -10,12 +10,15 @@ namespace HB_NLP_Research_Lab.WebAPI.Scripts;
 /// </summary>
 public static class EngineSeeder
 {
-    public static async Task SeedEnginesAsync(HelloblueGKDbContext context, ILogger logger)
+    public static async Task SeedEnginesAsync(
+        HelloblueGKDbContext context,
+        ILogger logger,
+        CancellationToken cancellationToken = default)
     {
         try
         {
             // Check if engines already exist
-            if (await context.Engines.AnyAsync())
+            if (await context.Engines.AnyAsync(cancellationToken))
             {
                 logger.LogInformation("Engines already exist in database. Skipping seed.");
                 return;
@@ -134,8 +137,8 @@ public static class EngineSeeder
                 }
             };
 
-            await context.Engines.AddRangeAsync(engines);
-            await context.SaveChangesAsync();
+            await context.Engines.AddRangeAsync(engines, cancellationToken);
+            await context.SaveChangesAsync(cancellationToken);
 
             logger.LogInformation("Successfully seeded {Count} engines", engines.Count);
         }

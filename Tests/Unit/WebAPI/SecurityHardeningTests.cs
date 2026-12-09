@@ -1,13 +1,13 @@
-using System.Reflection;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Reflection;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using HB_NLP_Research_Lab.Core;
 using HB_NLP_Research_Lab.Certification;
+using HB_NLP_Research_Lab.Core;
 using HB_NLP_Research_Lab.WebAPI.Configuration;
 using HB_NLP_Research_Lab.WebAPI.Controllers;
 using HB_NLP_Research_Lab.WebAPI.Controllers.Certification;
@@ -18,8 +18,8 @@ using HB_NLP_Research_Lab.WebAPI.Middleware;
 using HB_NLP_Research_Lab.WebAPI.Services;
 using HB_NLP_Research_Lab.WebAPI.Validation;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -2645,6 +2645,18 @@ public class SecurityHardeningTests
                 _previousEnvironmentValues[environmentKey] = Environment.GetEnvironmentVariable(environmentKey);
                 Environment.SetEnvironmentVariable(environmentKey, value);
             }
+        }
+
+        public new HttpClient CreateClient(WebApplicationFactoryClientOptions options)
+        {
+            var client = base.CreateClient(options);
+            var readiness = Services.GetRequiredService<StartupReadinessState>();
+            if (!SpinWait.SpinUntil(() => readiness.IsReady, TimeSpan.FromSeconds(60)))
+            {
+                throw new TimeoutException("Timed out waiting for application startup initialization to complete.");
+            }
+
+            return client;
         }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)

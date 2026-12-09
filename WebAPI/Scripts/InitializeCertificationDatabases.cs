@@ -1,8 +1,8 @@
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Metadata;
 using System.Data.Common;
 using System.Linq;
 using HB_NLP_Research_Lab.Certification;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace HB_NLP_Research_Lab.WebAPI.Scripts;
 
@@ -18,29 +18,32 @@ public static class CertificationDatabaseInitializer
         ConfigurationDbContext configurationContext,
         TestCoverageDbContext testCoverageContext,
         CodeReviewDbContext codeReviewContext,
-        ILogger logger)
+        ILogger logger,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         try
         {
             // For each context, ensure tables exist by trying to query them
             // This will create tables if they don't exist
-            
+
             logger.LogInformation("Initializing RequirementsDbContext tables...");
-            await EnsureTablesExistAsync(requirementsContext, logger);
-            
+            await EnsureTablesExistAsync(requirementsContext, logger, cancellationToken);
+
             logger.LogInformation("Initializing ProblemReportDbContext tables...");
-            await EnsureTablesExistAsync(problemReportContext, logger);
-            
+            await EnsureTablesExistAsync(problemReportContext, logger, cancellationToken);
+
             logger.LogInformation("Initializing ConfigurationDbContext tables...");
-            await EnsureTablesExistAsync(configurationContext, logger);
-            
+            await EnsureTablesExistAsync(configurationContext, logger, cancellationToken);
+
             logger.LogInformation("Initializing TestCoverageDbContext tables...");
-            await EnsureTablesExistAsync(testCoverageContext, logger);
-            
+            await EnsureTablesExistAsync(testCoverageContext, logger, cancellationToken);
+
             logger.LogInformation("Initializing CodeReviewDbContext tables...");
-            await EnsureTablesExistAsync(codeReviewContext, logger);
-            await EnsureReviewFindingDispositionColumnsAsync(codeReviewContext, logger);
-            
+            await EnsureTablesExistAsync(codeReviewContext, logger, cancellationToken);
+            await EnsureReviewFindingDispositionColumnsAsync(codeReviewContext, logger, cancellationToken);
+
             logger.LogInformation("All certification database tables initialized successfully");
         }
         catch (Exception ex)
@@ -49,19 +52,24 @@ public static class CertificationDatabaseInitializer
             throw;
         }
     }
-    
-    private static async Task EnsureTablesExistAsync(DbContext context, ILogger logger)
+
+    private static async Task EnsureTablesExistAsync(
+        DbContext context,
+        ILogger logger,
+        CancellationToken cancellationToken)
     {
         var contextName = context.GetType().Name;
 
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             // First ensure database exists
-            var canConnect = await context.Database.CanConnectAsync();
+            var canConnect = await context.Database.CanConnectAsync(cancellationToken);
             if (!canConnect)
             {
                 logger.LogWarning("Cannot connect to database. Attempting to create...");
-                var created = await context.Database.EnsureCreatedAsync();
+                var created = await context.Database.EnsureCreatedAsync(cancellationToken);
                 logger.LogInformation("Database created: {Created}", created);
                 return;
             }
@@ -73,7 +81,7 @@ public static class CertificationDatabaseInitializer
             var missing = new List<TableName>();
             foreach (var table in ModelTables(context))
             {
-                if (!await TableExistsAsync(context, table))
+                if (!await TableExistsAsync(context, table, cancellationToken))
                 {
                     missing.Add(table);
                 }
@@ -93,19 +101,19 @@ public static class CertificationDatabaseInitializer
                 // EnsureCreated returns false when the database already exists, even if this
                 // context's tables are absent, which is the normal case when several contexts
                 // share one database.
-                if (await context.Database.EnsureCreatedAsync())
+                if (await context.Database.EnsureCreatedAsync(cancellationToken))
                 {
                     logger.LogInformation("Schema for {ContextType} created", contextName);
                 }
                 else
                 {
-                    await CreateMissingTablesAsync(context, logger);
+                    await CreateMissingTablesAsync(context, logger, cancellationToken);
                 }
 
                 var stillMissing = new List<TableName>();
                 foreach (var table in missing)
                 {
-                    if (!await TableExistsAsync(context, table))
+                    if (!await TableExistsAsync(context, table, cancellationToken))
                     {
                         stillMissing.Add(table);
                     }
@@ -125,7 +133,7 @@ public static class CertificationDatabaseInitializer
             }
 
             // Verify connection works
-            await context.Database.ExecuteSqlRawAsync("SELECT 1");
+            await context.Database.ExecuteSqlRawAsync("SELECT 1", cancellationToken);
             logger.LogInformation("Database connection verified");
         }
         catch (Exception ex)
@@ -141,7 +149,10 @@ public static class CertificationDatabaseInitializer
     /// is why running the script as one statement created nothing. Each statement therefore runs
     /// on its own, and one that reports an object already exists is skipped rather than fatal.
     /// </summary>
-    private static async Task CreateMissingTablesAsync(DbContext context, ILogger logger)
+    private static async Task CreateMissingTablesAsync(
+        DbContext context,
+        ILogger logger,
+        CancellationToken cancellationToken)
     {
         var script = context.Database.GenerateCreateScript();
         if (string.IsNullOrWhiteSpace(script))
@@ -156,7 +167,8 @@ public static class CertificationDatabaseInitializer
         {
             try
             {
-                await context.Database.ExecuteSqlRawAsync(statement);
+                cancellationToken.ThrowIfCancellationRequested();
+                await context.Database.ExecuteSqlRawAsync(statement, cancellationToken);
                 applied++;
             }
             catch (Exception ex) when (DescribesExistingObject(ex))
@@ -187,7 +199,10 @@ public static class CertificationDatabaseInitializer
             .Distinct()
             .ToList();
 
-    private static async Task<bool> TableExistsAsync(DbContext context, TableName table)
+    private static async Task<bool> TableExistsAsync(
+        DbContext context,
+        TableName table,
+        CancellationToken cancellationToken)
     {
         // A table identifier cannot be parameterised. The name comes from the EF model rather than
         // from a request, and Quoted() escapes embedded quotes.
@@ -195,7 +210,7 @@ public static class CertificationDatabaseInitializer
 
         try
         {
-            await context.Database.ExecuteSqlRawAsync(sql);
+            await context.Database.ExecuteSqlRawAsync(sql, cancellationToken);
             return true;
         }
         catch (DbException)
@@ -252,23 +267,28 @@ public static class CertificationDatabaseInitializer
     /// </summary>
     private static async Task EnsureReviewFindingDispositionColumnsAsync(
         CodeReviewDbContext context,
-        ILogger logger)
+        ILogger logger,
+        CancellationToken cancellationToken)
     {
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             if (context.Database.IsSqlite())
             {
-                if (!await SqliteColumnExistsAsync(context, "ReviewFindings", "ResolvedBy"))
+                if (!await SqliteColumnExistsAsync(context, "ReviewFindings", "ResolvedBy", cancellationToken))
                 {
                     await context.Database.ExecuteSqlRawAsync(
-                        """ALTER TABLE "ReviewFindings" ADD COLUMN "ResolvedBy" TEXT NULL""");
+                        """ALTER TABLE "ReviewFindings" ADD COLUMN "ResolvedBy" TEXT NULL""",
+                        cancellationToken);
                     logger.LogInformation("Added ReviewFindings.ResolvedBy column.");
                 }
 
-                if (!await SqliteColumnExistsAsync(context, "ReviewFindings", "Resolution"))
+                if (!await SqliteColumnExistsAsync(context, "ReviewFindings", "Resolution", cancellationToken))
                 {
                     await context.Database.ExecuteSqlRawAsync(
-                        """ALTER TABLE "ReviewFindings" ADD COLUMN "Resolution" TEXT NULL""");
+                        """ALTER TABLE "ReviewFindings" ADD COLUMN "Resolution" TEXT NULL""",
+                        cancellationToken);
                     logger.LogInformation("Added ReviewFindings.Resolution column.");
                 }
 
@@ -281,7 +301,8 @@ public static class CertificationDatabaseInitializer
                     """
                     ALTER TABLE "ReviewFindings" ADD COLUMN IF NOT EXISTS "ResolvedBy" character varying(256) NULL;
                     ALTER TABLE "ReviewFindings" ADD COLUMN IF NOT EXISTS "Resolution" text NULL;
-                    """);
+                    """,
+                    cancellationToken);
                 logger.LogInformation("Ensured ReviewFindings disposition columns exist (PostgreSQL).");
             }
         }
@@ -298,17 +319,18 @@ public static class CertificationDatabaseInitializer
     private static async Task<bool> SqliteColumnExistsAsync(
         DbContext context,
         string tableName,
-        string columnName)
+        string columnName,
+        CancellationToken cancellationToken)
     {
         await using var command = context.Database.GetDbConnection().CreateCommand();
         if (command.Connection!.State != System.Data.ConnectionState.Open)
         {
-            await command.Connection.OpenAsync();
+            await command.Connection.OpenAsync(cancellationToken);
         }
 
         command.CommandText = $"PRAGMA table_info(\"{tableName}\")";
-        await using var reader = await command.ExecuteReaderAsync();
-        while (await reader.ReadAsync())
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
         {
             if (string.Equals(reader.GetString(1), columnName, StringComparison.OrdinalIgnoreCase))
             {
