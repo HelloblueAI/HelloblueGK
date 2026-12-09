@@ -8,8 +8,11 @@ namespace HelloblueGK.Tests.Unit.Aerospace;
 /// <summary>
 /// Creating a plasticity model used to publish alloy properties and a wall
 /// temperature that were never measured, and an empty optimization used to
-/// substitute a second nozzle. Declared geometry, chamber pressure, and thrust
-/// still copy through. 0 means unmeasured.
+/// substitute a second nozzle. It also marked every model as complex geometry
+/// with an adaptive mesh, and it attached a fixed mount and a centerline
+/// symmetry plane that the request never declared. Declared geometry, chamber
+/// pressure, and thrust still copy through. 0 means unmeasured. False means
+/// the mesh flag or boundary condition was not declared.
 /// </summary>
 public class PlasticityMaterialGeometryStandInTests
 {
@@ -28,6 +31,9 @@ public class PlasticityMaterialGeometryStandInTests
         geometry.ExitDiameter.Should().Be(1.564192);
         geometry.ExpansionRatio.Should().Be(28.5);
         geometry.NozzleLength.Should().Be(2.8);
+        geometry.ComplexGeometry.Should().BeFalse();
+        geometry.AdaptiveMesh.Should().BeFalse();
+        design.PlasticityModel.Constraints.Should().BeEmpty();
 
         var materials = design.PlasticityModel.Materials;
         materials.Select(material => material.Name).Should().Equal("Chamber Material", "Nozzle Material");
@@ -69,6 +75,8 @@ public class PlasticityMaterialGeometryStandInTests
         optimized.ExitDiameter.Should().Be(0);
         optimized.ExpansionRatio.Should().Be(0);
         optimized.NozzleLength.Should().Be(0);
+        optimized.ComplexGeometry.Should().BeFalse();
+        optimized.AdaptiveMesh.Should().BeFalse();
 
         design.PlasticityModel.Geometry.ChamberDiameter.Should().Be(0.65);
         design.PlasticityModel.Geometry.ExpansionRatio.Should().Be(28.5);

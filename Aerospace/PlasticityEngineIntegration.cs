@@ -292,6 +292,7 @@ namespace HB_NLP_Research_Lab.Aerospace
 
             Console.WriteLine($"[Plasticity Engine Integration] Design record created: {design.PlasticityModel.ModelId}");
             Console.WriteLine("[Plasticity Engine Integration] Mesh quality, element count, and node count were not measured");
+            Console.WriteLine("[Plasticity Engine Integration] Complex geometry, adaptive mesh, and boundary conditions were not declared");
             return Task.CompletedTask;
         }
 
@@ -442,6 +443,8 @@ namespace HB_NLP_Research_Lab.Aerospace
 
         private EngineGeometry GenerateEngineGeometry(EngineDesignSpecs specs)
         {
+            // Declared dimensions copy through. Complex geometry and an adaptive
+            // mesh are not implied by a diameter. Both stay false.
             return new EngineGeometry
             {
                 ChamberDiameter = specs.ChamberDiameter,
@@ -449,9 +452,7 @@ namespace HB_NLP_Research_Lab.Aerospace
                 ThroatDiameter = specs.ThroatDiameter,
                 ExitDiameter = specs.ExitDiameter,
                 ExpansionRatio = specs.ExpansionRatio,
-                NozzleLength = specs.NozzleLength,
-                ComplexGeometry = true,
-                AdaptiveMesh = true
+                NozzleLength = specs.NozzleLength
             };
         }
 
@@ -477,21 +478,10 @@ namespace HB_NLP_Research_Lab.Aerospace
 
         private List<EngineConstraint> GenerateEngineConstraints(EngineDesignSpecs specs)
         {
-            return new List<EngineConstraint>
-            {
-                new EngineConstraint
-                {
-                    Type = "Fixed",
-                    Location = "Mounting Points",
-                    DegreesOfFreedom = new Vector3(0, 0, 0)
-                },
-                new EngineConstraint
-                {
-                    Type = "Symmetry",
-                    Location = "Centerline",
-                    DegreesOfFreedom = new Vector3(1, 1, 0)
-                }
-            };
+            // The design request has no mounting or symmetry card. A fixed
+            // support and a centerline symmetry plane were not declared.
+            _ = specs;
+            return new List<EngineConstraint>();
         }
 
         private List<EngineLoad> GenerateEngineLoads(EngineDesignSpecs specs)
@@ -526,7 +516,8 @@ namespace HB_NLP_Research_Lab.Aerospace
         private EngineGeometry GenerateOptimizedGeometry(Dictionary<string, double> optimizedParameters)
         {
             // A missing optimizer entry is not a nozzle. Present keys are kept.
-            // 0 means that dimension was not optimized.
+            // 0 means that dimension was not optimized. An optimum does not
+            // declare a complex geometry or an adaptive mesh.
             return new EngineGeometry
             {
                 ChamberDiameter = optimizedParameters.GetValueOrDefault("ChamberDiameter"),
@@ -534,9 +525,7 @@ namespace HB_NLP_Research_Lab.Aerospace
                 ThroatDiameter = optimizedParameters.GetValueOrDefault("ThroatDiameter"),
                 ExitDiameter = optimizedParameters.GetValueOrDefault("ExitDiameter"),
                 ExpansionRatio = optimizedParameters.GetValueOrDefault("ExpansionRatio"),
-                NozzleLength = optimizedParameters.GetValueOrDefault("NozzleLength"),
-                ComplexGeometry = true,
-                AdaptiveMesh = true
+                NozzleLength = optimizedParameters.GetValueOrDefault("NozzleLength")
             };
         }
 
