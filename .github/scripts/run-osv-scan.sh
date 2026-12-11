@@ -117,7 +117,7 @@ report = {
     "findings": vulns if not report_error else [],
     "nugetAssetsFilesRestored": lockfile_count,
     "scopes": [
-        "NuGet deps.json produced from restored obj/project.assets.json (Release build)",
+        "NuGet deps.json for shipping projects (Release build; Tests excluded)",
         "Python requirements/pyproject when present (-r, --no-ignore)",
     ],
 }
