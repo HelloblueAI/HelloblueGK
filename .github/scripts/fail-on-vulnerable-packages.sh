@@ -311,6 +311,8 @@ run_default_scan() {
       "HelloblueGK.csproj"
       "WebAPI/HelloblueGK.WebAPI.csproj"
       "Tests/HelloblueGK.Tests.csproj"
+      "Tools/CertificationGate/CertificationGate.csproj"
+      "PlasticityDemo/PlasticityDemo.csproj"
     )
   fi
 

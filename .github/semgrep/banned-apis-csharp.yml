@@ -1,0 +1,24 @@
+rules:
+  - id: hellobluegk-csharp-unsafe-block
+    message: "Banned flight-software construct: unsafe context (JPL / 8739.8B)"
+    severity: ERROR
+    languages: [csharp]
+    pattern: unsafe
+
+  - id: hellobluegk-csharp-binaryformatter
+    message: "Banned API: BinaryFormatter (deserialization risk, SWE-156)"
+    severity: ERROR
+    languages: [csharp]
+    pattern: BinaryFormatter
+
+  - id: hellobluegk-csharp-assembly-loadfrom
+    message: "Banned API: Assembly.LoadFrom (untrusted load path)"
+    severity: ERROR
+    languages: [csharp]
+    pattern: Assembly.LoadFrom(...)
+
+  - id: hellobluegk-csharp-marshal-pinvoke
+    message: "Restricted API: Marshal.* (native interop requires explicit waiver)"
+    severity: WARNING
+    languages: [csharp]
+    pattern: Marshal.$METHOD(...)
