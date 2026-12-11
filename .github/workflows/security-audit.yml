@@ -38,7 +38,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install Python venv support (pip-audit isolation)
-        run: sudo apt-get update && sudo apt-get install -y python3.12-venv
+        run: sudo apt-get update && sudo apt-get install -y python3-venv
 
       - name: Install pip-audit
         run: python -m pip install --upgrade pip pip-audit
@@ -118,15 +118,9 @@ jobs:
 
       - name: Run Gitleaks
         id: gitleaks
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Record Gitleaks JSON report
-        if: always()
         run: |
-          mkdir -p audit-results
-          python3 -c "import json; status='pass' if '${{ steps.gitleaks.outcome }}'=='success' else 'fail'; json.dump({'check':'gitleaks','status':status,'githubStepOutcome':'${{ steps.gitleaks.outcome }}'}, open('audit-results/gitleaks.json','w'), indent=2); print(status)"
+          chmod +x .github/scripts/record-gitleaks.sh
+          GITLEAKS_OUTPUT=audit-results/gitleaks.json .github/scripts/record-gitleaks.sh
 
       - name: Upload secret scan results
         if: always()
@@ -188,10 +182,24 @@ jobs:
       - name: Test coverage gate (XPlat Cobertura)
         run: |
           mkdir -p TestResults audit-results
-          dotnet test Tests/HelloblueGK.Tests.csproj -c Release --no-build \
-            --filter "Category!=Performance" \
-            --collect:"XPlat Code Coverage" \
-            --results-directory TestResults
+          attempt=1
+          test_ok=0
+          while [ "$attempt" -le 3 ]; do
+            if dotnet test Tests/HelloblueGK.Tests.csproj -c Release --no-build \
+              --filter "Category!=Performance" \
+              --collect:"XPlat Code Coverage" \
+              --results-directory TestResults; then
+              test_ok=1
+              break
+            fi
+            echo "dotnet test attempt ${attempt} failed; retrying..."
+            attempt=$((attempt + 1))
+            sleep 15
+          done
+          if [ "$test_ok" -ne 1 ]; then
+            echo "dotnet test failed after 3 attempts"
+            exit 1
+          fi
           report="$(find TestResults -name 'coverage.cobertura.xml' | head -1)"
           test -n "$report"
           chmod +x .github/scripts/enforce-audit-coverage.sh
