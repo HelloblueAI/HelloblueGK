@@ -396,27 +396,28 @@ namespace HB_NLP_Research_Lab.Aerospace
 
         private DevelopmentRoadmap GenerateDevelopmentRoadmap()
         {
-            // Phase names describe a development sequence. Durations were stamped.
-            // Nothing measured them. Empty means unmeasured.
+            // Phase names describe a development sequence. Durations and objectives
+            // were stamped. Nothing measured them. Empty means unmeasured.
+            // "Certify for flight" and "Begin deployment" are not results.
             return new DevelopmentRoadmap
             {
                 Phase1 = new DevelopmentPhase
                 {
                     Name = "Technology Validation",
                     Duration = string.Empty,
-                    Objectives = new[] { "Validate core technologies", "Establish safety protocols", "Begin testing" }
+                    Objectives = Array.Empty<string>()
                 },
                 Phase2 = new DevelopmentPhase
                 {
                     Name = "Prototype Development",
                     Duration = string.Empty,
-                    Objectives = new[] { "Build full-scale prototypes", "Conduct comprehensive testing", "Refine designs" }
+                    Objectives = Array.Empty<string>()
                 },
                 Phase3 = new DevelopmentPhase
                 {
                     Name = "Production Readiness",
                     Duration = string.Empty,
-                    Objectives = new[] { "Establish production lines", "Certify for flight", "Begin deployment" }
+                    Objectives = Array.Empty<string>()
                 }
             };
         }
