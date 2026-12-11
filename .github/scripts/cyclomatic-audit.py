@@ -14,8 +14,8 @@ from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Iterable, Iterator
 
-CS_DECISION_RE = re.compile(
-    r"\b(if|else\s+if|while|for|foreach|case|catch|&&|\|\||\?)\b"
+CS_KEYWORD_DECISION_RE = re.compile(
+    r"\b(if|else\s+if|while|for|foreach|case|catch)\b"
 )
 CS_METHOD_HEAD_RE = re.compile(
     r"(?:public|private|protected|internal|static|async|virtual|override|sealed|partial|\s)+"
@@ -126,8 +126,11 @@ def iter_csharp_methods(text: str) -> Iterator[tuple[str, str, int]]:
 
 
 def csharp_complexity(body: str) -> int:
-    # McCabe: 1 + decision points
-    decisions = len(CS_DECISION_RE.findall(body))
+    # McCabe: 1 + decision points (&&/||/? are not word characters — count explicitly)
+    decisions = len(CS_KEYWORD_DECISION_RE.findall(body))
+    decisions += body.count("&&")
+    decisions += body.count("||")
+    decisions += body.count("?")
     return 1 + decisions
 
 

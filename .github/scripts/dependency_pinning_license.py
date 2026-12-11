@@ -21,6 +21,59 @@ TAG_PIN_RE = re.compile(r"@[vV]?[0-9]+(?:\.[0-9]+)*$")
 BRANCH_PIN_RE = re.compile(r"@(main|master|develop|HEAD)$", re.IGNORECASE)
 
 
+def strip_outer_parens(expr: str) -> str:
+    expr = expr.strip()
+    while expr.startswith("(") and expr.endswith(")"):
+        depth = 0
+        balanced_wrap = True
+        for index, char in enumerate(expr):
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0 and index != len(expr) - 1:
+                    balanced_wrap = False
+                    break
+        if not balanced_wrap or depth != 0:
+            break
+        expr = expr[1:-1].strip()
+    return expr
+
+
+def spdx_compliance(license_id: str, allowed: set[str], copyleft: set[str]) -> str:
+    """
+    Classify a SPDX license expression.
+    Returns 'allow', 'copyleft' (report-only), or 'deny'.
+    """
+    expr = strip_outer_parens(license_id)
+    if re.search(r"\s+OR\s+", expr, flags=re.IGNORECASE):
+        outcomes = [
+            spdx_compliance(part.strip(), allowed, copyleft)
+            for part in re.split(r"\s+OR\s+", expr, flags=re.IGNORECASE)
+        ]
+        if "allow" in outcomes:
+            return "allow"
+        if outcomes and all(o == "copyleft" for o in outcomes):
+            return "copyleft"
+        return "deny"
+    if re.search(r"\s+AND\s+", expr, flags=re.IGNORECASE):
+        outcomes = [
+            spdx_compliance(part.strip(), allowed, copyleft)
+            for part in re.split(r"\s+AND\s+", expr, flags=re.IGNORECASE)
+        ]
+        if "deny" in outcomes:
+            return "deny"
+        if "copyleft" in outcomes:
+            return "copyleft"
+        return "allow"
+    token = strip_outer_parens(expr)
+    if token in allowed:
+        return "allow"
+    if token in copyleft:
+        return "copyleft"
+    return "deny"
+
+
 def load_allowlist(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -111,11 +164,10 @@ def check_nuget_licenses(repo: Path, allowlist: dict) -> list[dict]:
                     }
                 )
                 continue
-            # Compound expressions like "MIT OR Apache-2.0"
-            tokens = [t.strip() for t in re.split(r"\s+OR\s+|\s+AND\s+", license_id, flags=re.I)]
-            if any(t in allowed for t in tokens):
+            outcome = spdx_compliance(license_id, allowed, copyleft)
+            if outcome == "allow":
                 continue
-            if any(t in copyleft for t in tokens):
+            if outcome == "copyleft":
                 findings.append(
                     {
                         "severity": "advisory",

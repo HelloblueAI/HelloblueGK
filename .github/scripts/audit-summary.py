@@ -56,11 +56,12 @@ def render_markdown(reports: list[dict], job_results: dict[str, str]) -> str:
         lines.append(f"| {job} | {result} |")
 
     lines.extend(["", "## Objective gate summary", ""])
-    overall_fail = False
+    overall_fail = any(r.get("status") == "fail" for r in reports)
+    for result in job_results.values():
+        if result not in ("success", "skipped"):
+            overall_fail = True
     for report in reports:
         st = report.get("status", "unknown")
-        if st == "fail":
-            overall_fail = True
         lines.append(f"### {report.get('check', 'unknown')} — **{status_icon(st)}**")
         if report.get("message"):
             lines.append(report["message"])

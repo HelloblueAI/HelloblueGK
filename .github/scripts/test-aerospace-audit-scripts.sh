@@ -117,10 +117,71 @@ python3 "$SCRIPT_DIR/audit-summary.py" \
   --markdown-out "$TMP/summary.md" \
   --json-out "$TMP/summary.json" \
   --job-results-json "$FIXTURES/job-results-pass.json"
-if grep -q 'PASS' "$TMP/summary.md"; then
-  pass "audit-summary markdown"
+if grep -Fq 'Overall audit result: **PASS**' "$TMP/summary.md"; then
+  pass "audit-summary markdown pass"
 else
-  fail "audit-summary markdown"
+  fail "audit-summary markdown pass"
+fi
+set +e
+python3 "$SCRIPT_DIR/audit-summary.py" \
+  --results-dir "$TMP/results" \
+  --markdown-out "$TMP/summary-fail.md" \
+  --json-out "$TMP/summary-fail.json" \
+  --job-results-json "$FIXTURES/job-results-fail.json" >/dev/null
+summary_fail_rc=$?
+set -e
+if [[ "$summary_fail_rc" -ne 1 ]]; then
+  fail "audit-summary exits non-zero when a workflow job failed (got $summary_fail_rc)"
+fi
+if grep -Fq 'Overall audit result: **FAIL**' "$TMP/summary-fail.md"; then
+  pass "audit-summary markdown reflects failed job"
+else
+  fail "audit-summary markdown reflects failed job"
+fi
+
+echo "=== SPDX compound license parsing ==="
+python3 - <<'PY' "$SCRIPT_DIR"
+import importlib.util
+import sys
+from pathlib import Path
+
+script = Path(sys.argv[1]) / "dependency_pinning_license.py"
+spec = importlib.util.spec_from_file_location("dpl", script)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+allowed = {"MIT", "Apache-2.0"}
+copyleft = {"GPL-3.0-only"}
+assert mod.spdx_compliance("(MIT OR GPL-3.0-only)", allowed, copyleft) == "allow"
+assert mod.spdx_compliance("MIT AND Apache-2.0", allowed, copyleft) == "allow"
+assert mod.spdx_compliance("GPL-3.0-only", allowed, copyleft) == "copyleft"
+print("spdx ok")
+PY
+pass "SPDX OR/AND/parens"
+
+echo "=== C# operator complexity counting ==="
+python3 - <<'PY' "$SCRIPT_DIR/cyclomatic-audit.py"
+import runpy
+import sys
+ns = runpy.run_path(sys.argv[1])
+body = "if (a && b || c) { return x ? y : z; }"
+assert ns["csharp_complexity"](body) >= 4
+print("cyclo ok")
+PY
+pass "csharp_complexity counts && || ?"
+
+echo "=== OSV fail-closed on scanner failure ==="
+fake_osv_dir="$TMP/fake-osv"
+mkdir -p "$fake_osv_dir"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 3' >"$fake_osv_dir/osv-scanner"
+chmod +x "$fake_osv_dir/osv-scanner"
+chmod +x "$SCRIPT_DIR/run-osv-scan.sh"
+assert_rc "osv scanner hard failure" 1 \
+  env PATH="$fake_osv_dir:$PATH" OSV_OUTPUT="$TMP/osv-fail.json" REPO_ROOT="$REPO_ROOT" \
+  "$SCRIPT_DIR/run-osv-scan.sh"
+if grep -q '"status": "fail"' "$TMP/osv-fail.json"; then
+  pass "osv report marks fail on scanner error"
+else
+  fail "osv report marks fail on scanner error"
 fi
 
 echo

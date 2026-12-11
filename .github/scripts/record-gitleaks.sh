@@ -47,6 +47,7 @@ report = {
     "status": status,
     "exitCode": rc,
     "findingCount": len(findings),
+    "scanMode": "log-opts" if __import__("os").environ.get("GITLEAKS_LOG_OPTS") else "full-history",
     "findings": findings[:50],
 }
 out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

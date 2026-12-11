@@ -1,0 +1,7 @@
+{
+  "dependency-audit": "success",
+  "secret-scan": "failure",
+  "sast-semgrep": "success",
+  "software-assurance": "success",
+  "audit-summary": "success"
+}

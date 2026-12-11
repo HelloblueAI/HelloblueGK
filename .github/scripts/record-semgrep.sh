@@ -28,9 +28,19 @@ rc = int(sys.argv[1])
 out = pathlib.Path(sys.argv[2])
 path = pathlib.Path("semgrep-full.json")
 findings = []
-if path.exists():
-    data = json.loads(path.read_text(encoding="utf-8"))
-    findings = data.get("results", []) or []
+gate_error = None
+if rc not in (0, 1):
+    gate_error = f"semgrep exited {rc}"
+elif not path.exists():
+    gate_error = "semgrep-full.json missing after semgrep run"
+else:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        gate_error = f"semgrep-full.json invalid JSON: {exc}"
+    else:
+        findings = data.get("results", []) or []
+
 def is_custom_rule(check_id: str) -> bool:
     return check_id.startswith("hellobluegk-") or ".github.semgrep." in check_id
 
@@ -46,7 +56,12 @@ community_errors = [
     if not is_custom_rule(str(f.get("check_id", "")))
     and str(f.get("extra", {}).get("severity", "")).upper() in ("ERROR", "HIGH")
 ]
-status = "fail" if hard_fail else "pass"
+if gate_error:
+    status = "fail"
+elif hard_fail:
+    status = "fail"
+else:
+    status = "pass"
 report = {
     "check": "semgrep",
     "status": status,
@@ -76,6 +91,8 @@ report = {
         for f in community_errors[:50]
     ],
 }
+if gate_error:
+    report["gateError"] = gate_error
 out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report, indent=2))
 sys.exit(0 if status == "pass" else 1)
