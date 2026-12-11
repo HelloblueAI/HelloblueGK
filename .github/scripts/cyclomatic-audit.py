@@ -12,7 +12,7 @@ import re
 import sys
 from dataclasses import dataclass, asdict
 from pathlib import Path
-from typing import Iterable, Iterator
+from typing import Iterator
 
 CS_KEYWORD_DECISION_RE = re.compile(
     r"\b(if|else\s+if|while|for|foreach|case|catch)\b"
