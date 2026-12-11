@@ -110,6 +110,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      GITLEAKS_LOG_OPTS: ${{ github.event_name == 'pull_request' && format('{0}..{1}', github.event.pull_request.base.sha, github.sha) || '' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7

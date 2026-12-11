@@ -17,7 +17,13 @@ fi
 cd "$REPO_ROOT"
 report_tmp="$(mktemp)"
 set +e
-gitleaks detect --source . --redact --no-banner --report-format json --report-path "$report_tmp"
+if [ -n "${GITLEAKS_LOG_OPTS:-}" ]; then
+  gitleaks detect --source . --redact --no-banner --log-opts="$GITLEAKS_LOG_OPTS" \
+    --report-format json --report-path "$report_tmp"
+else
+  gitleaks detect --source . --redact --no-banner \
+    --report-format json --report-path "$report_tmp"
+fi
 rc=$?
 set -e
 
