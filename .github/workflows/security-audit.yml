@@ -3,43 +3,285 @@ name: Daily Security Audit
 on:
   schedule:
     - cron: '0 6 * * *'
+  pull_request:
+    branches: [main, develop, production-deployment]
   workflow_dispatch:
 
 env:
   DOTNET_VERSION: '9.0.x'
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
+  VSTEST_DISABLE_ARTIFACTS_DIRECTORY_VERIFICATION: 1
 
 permissions:
   contents: read
 
 jobs:
-  nuget-vulnerability-audit:
-    name: NuGet Vulnerability Audit
+  dependency-audit:
+    name: Dependency & Supply-Chain Audit
     runs-on: ubuntu-latest
-
+    timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v7
+      - name: Checkout code
+        uses: actions/checkout@v7
 
-    - name: Setup .NET
-      uses: actions/setup-dotnet@v6
-      with:
-        dotnet-version: ${{ env.DOTNET_VERSION }}
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
 
-    - name: Restore dependencies
-      run: |
-        dotnet restore HelloblueGK.csproj
-        dotnet restore WebAPI/HelloblueGK.WebAPI.csproj
-        dotnet restore Tests/HelloblueGK.Tests.csproj
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
 
-    - name: Fail on vulnerable packages
-      run: |
-        chmod +x .github/scripts/fail-on-vulnerable-packages.sh
-        .github/scripts/fail-on-vulnerable-packages.sh
+      - name: Install Python venv support (pip-audit isolation)
+        run: sudo apt-get update && sudo apt-get install -y python3.12-venv
 
-    - name: Report deprecated packages
-      run: |
-        dotnet list HelloblueGK.csproj package --deprecated
-        dotnet list WebAPI/HelloblueGK.WebAPI.csproj package --deprecated
-        dotnet list Tests/HelloblueGK.Tests.csproj package --deprecated
+      - name: Install pip-audit
+        run: python -m pip install --upgrade pip pip-audit
+
+      - name: Install OSV-Scanner
+        run: |
+          curl -sfL https://github.com/google/osv-scanner/releases/download/v2.2.4/osv-scanner_linux_amd64 -o /usr/local/bin/osv-scanner
+          chmod +x /usr/local/bin/osv-scanner
+          osv-scanner --version
+
+      - name: Run aerospace audit helper tests
+        run: |
+          chmod +x .github/scripts/test-aerospace-audit-scripts.sh .github/scripts/test-fail-on-vulnerable-packages.sh
+          .github/scripts/test-fail-on-vulnerable-packages.sh
+          .github/scripts/test-aerospace-audit-scripts.sh
+
+      - name: Restore .NET dependencies (all projects)
+        run: |
+          dotnet restore HelloblueGK.csproj
+          dotnet restore WebAPI/HelloblueGK.WebAPI.csproj
+          dotnet restore Tests/HelloblueGK.Tests.csproj
+          dotnet restore Tools/CertificationGate/CertificationGate.csproj
+          dotnet restore PlasticityDemo/PlasticityDemo.csproj
+
+      - name: NuGet vulnerability audit
+        run: |
+          chmod +x .github/scripts/record-nuget-audit.sh .github/scripts/fail-on-vulnerable-packages.sh
+          mkdir -p audit-results
+          .github/scripts/record-nuget-audit.sh
+
+      - name: Report deprecated NuGet packages
+        run: |
+          dotnet list HelloblueGK.csproj package --deprecated
+          dotnet list WebAPI/HelloblueGK.WebAPI.csproj package --deprecated
+          dotnet list Tests/HelloblueGK.Tests.csproj package --deprecated
+          dotnet list Tools/CertificationGate/CertificationGate.csproj package --deprecated
+          dotnet list PlasticityDemo/PlasticityDemo.csproj package --deprecated
+
+      - name: pip-audit (Python manifests)
+        env:
+          TMPDIR: /tmp
+        run: |
+          chmod +x .github/scripts/pip-audit-scan.sh
+          PIP_AUDIT_OUTPUT=audit-results/pip-audit.json .github/scripts/pip-audit-scan.sh
+
+      - name: OSV-Scanner (NuGet assets + Python manifests)
+        run: |
+          chmod +x .github/scripts/run-osv-scan.sh
+          OSV_OUTPUT=audit-results/osv-scanner.json .github/scripts/run-osv-scan.sh
+
+      - name: Dependency pinning and license compliance
+        run: |
+          python3 .github/scripts/dependency_pinning_license.py \
+            --repo . \
+            --allowlist .github/audit/nuget-license-allowlist.json \
+            --output audit-results/dependency-pinning-license.json
+
+      - name: Upload dependency audit results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dependency-audit-results
+          path: audit-results/
+          retention-days: 30
+
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        id: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Record Gitleaks JSON report
+        if: always()
+        run: |
+          mkdir -p audit-results
+          python3 -c "import json; status='pass' if '${{ steps.gitleaks.outcome }}'=='success' else 'fail'; json.dump({'check':'gitleaks','status':status,'githubStepOutcome':'${{ steps.gitleaks.outcome }}'}, open('audit-results/gitleaks.json','w'), indent=2); print(status)"
+
+      - name: Upload secret scan results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: secret-scan-results
+          path: audit-results/gitleaks.json
+          retention-days: 30
+
+  sast-semgrep:
+    name: SAST (Semgrep C# + Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Run Semgrep
+        id: semgrep
+        env:
+          SEMGREP_SEND_METRICS: off
+        run: |
+          pip install semgrep
+          chmod +x .github/scripts/record-semgrep.sh
+          SEMGREP_OUTPUT=audit-results/semgrep.json .github/scripts/record-semgrep.sh
+
+      - name: Upload Semgrep results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sast-semgrep-results
+          path: |
+            audit-results/semgrep.json
+            semgrep-full.json
+          retention-days: 30
+
+  software-assurance:
+    name: Software Assurance Gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore and build tests
+        run: |
+          dotnet restore Tests/HelloblueGK.Tests.csproj
+          dotnet build Tests/HelloblueGK.Tests.csproj -c Release --no-restore
+
+      - name: Test coverage gate (XPlat Cobertura)
+        run: |
+          mkdir -p TestResults audit-results
+          dotnet test Tests/HelloblueGK.Tests.csproj -c Release --no-build \
+            --filter "Category!=Performance" \
+            --collect:"XPlat Code Coverage" \
+            --results-directory TestResults
+          report="$(find TestResults -name 'coverage.cobertura.xml' | head -1)"
+          test -n "$report"
+          chmod +x .github/scripts/enforce-audit-coverage.sh
+          COVERAGE_OUTPUT=audit-results/coverage-gate.json \
+            .github/scripts/enforce-audit-coverage.sh "$report"
+
+      - name: Cyclomatic complexity audit
+        run: |
+          mkdir -p audit-results
+          python3 .github/scripts/cyclomatic-audit.py \
+            --repo . \
+            --advisory-threshold 15 \
+            --fail-threshold 30 \
+            --output audit-results/cyclomatic-complexity.json
+
+      - name: Banned API audit
+        run: |
+          mkdir -p audit-results
+          python3 .github/scripts/banned-api-audit.py \
+            --repo . \
+            --output audit-results/banned-api.json
+
+      - name: Upload software assurance results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: software-assurance-results
+          path: audit-results/
+          retention-days: 30
+
+  audit-summary:
+    name: Audit Summary & Artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [dependency-audit, secret-scan, sast-semgrep, software-assurance]
+    if: always()
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Download audit result artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: '*-results'
+          path: downloaded-audit
+          merge-multiple: true
+
+      - name: Consolidate audit report
+        id: summary
+        run: |
+          mkdir -p consolidated-audit audit-results
+          find downloaded-audit -name '*.json' -exec cp {} audit-results/ \; 2>/dev/null || true
+          python3 -c "import json; json.dump({
+            'dependency-audit': '${{ needs.dependency-audit.result }}',
+            'secret-scan': '${{ needs.secret-scan.result }}',
+            'sast-semgrep': '${{ needs.sast-semgrep.result }}',
+            'software-assurance': '${{ needs.software-assurance.result }}',
+          }, open('job-results.json','w'), indent=2)"
+          set +e
+          python3 .github/scripts/audit-summary.py \
+            --results-dir audit-results \
+            --markdown-out consolidated-audit/aerospace-security-quality-audit-report.md \
+            --json-out consolidated-audit/aerospace-security-quality-audit-report.json \
+            --job-results-json job-results.json \
+            --github-step-summary "$GITHUB_STEP_SUMMARY"
+          rc=$?
+          set -e
+          echo "summary_rc=$rc" >> "$GITHUB_OUTPUT"
+
+      - name: Upload consolidated aerospace audit artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: aerospace-security-quality-audit-report
+          path: consolidated-audit/
+          retention-days: 90
+
+      - name: Fail workflow if any required gate failed
+        if: always()
+        run: |
+          if [ "${{ steps.summary.outputs.summary_rc }}" != "0" ]; then
+            echo "One or more aerospace assurance gates failed."
+            exit 1
+          fi
+          if [ "${{ needs.dependency-audit.result }}" != "success" ] || \
+             [ "${{ needs.secret-scan.result }}" != "success" ] || \
+             [ "${{ needs.sast-semgrep.result }}" != "success" ] || \
+             [ "${{ needs.software-assurance.result }}" != "success" ]; then
+            echo "Required audit job did not succeed."
+            exit 1
+          fi

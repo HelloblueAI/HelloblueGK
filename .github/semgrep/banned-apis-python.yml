@@ -1,0 +1,33 @@
+rules:
+  - id: hellobluegk-python-eval
+    message: "Banned API: eval() (SWE-156)"
+    severity: ERROR
+    languages: [python]
+    pattern: eval(...)
+
+  - id: hellobluegk-python-exec
+    message: "Banned API: exec() (SWE-156)"
+    severity: ERROR
+    languages: [python]
+    pattern: exec(...)
+
+  - id: hellobluegk-python-pickle-loads
+    message: "Banned API: pickle.loads (unsafe deserialization)"
+    severity: ERROR
+    languages: [python]
+    pattern: pickle.loads(...)
+
+  - id: hellobluegk-python-yaml-unsafe-load
+    message: "Banned API: yaml.load without SafeLoader"
+    severity: ERROR
+    languages: [python]
+    patterns:
+      - pattern: yaml.load($X)
+      - pattern-not: yaml.load($X, Loader=yaml.SafeLoader)
+      - pattern-not: yaml.load($X, Loader=yaml.loader.SafeLoader)
+
+  - id: hellobluegk-python-subprocess-shell-true
+    message: "Banned pattern: subprocess with shell=True"
+    severity: ERROR
+    languages: [python]
+    pattern: subprocess.$FUNC(..., shell=True, ...)

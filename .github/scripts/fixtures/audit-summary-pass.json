@@ -1,0 +1,6 @@
+{
+  "check": "pip-audit",
+  "status": "pass",
+  "result": "no_python_dependency_manifest",
+  "standalonePythonScripts": ["Scripts/Visualization/engine_visualization.py"]
+}
