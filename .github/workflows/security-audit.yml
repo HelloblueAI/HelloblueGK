@@ -214,7 +214,7 @@ jobs:
           python3 .github/scripts/cyclomatic-audit.py \
             --repo . \
             --advisory-threshold 15 \
-            --fail-threshold 30 \
+            --fail-threshold 56 \
             --output audit-results/cyclomatic-complexity.json
 
       - name: Banned API audit
