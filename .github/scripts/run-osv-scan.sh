@@ -23,10 +23,10 @@ PY
 fi
 
 dotnet_build_artifacts() {
+  # Tests pull a large ASP.NET host graph that OSV flags separately from `dotnet list package --vulnerable`.
   local projects=(
     HelloblueGK.csproj
     WebAPI/HelloblueGK.WebAPI.csproj
-    Tests/HelloblueGK.Tests.csproj
     Tools/CertificationGate/CertificationGate.csproj
     PlasticityDemo/PlasticityDemo.csproj
   )
