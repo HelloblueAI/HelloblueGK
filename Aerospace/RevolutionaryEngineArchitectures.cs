@@ -352,66 +352,70 @@ namespace HB_NLP_Research_Lab.Aerospace
 
         private List<TechnologyBreakthrough> GenerateTechnologyBreakthroughs()
         {
+            // Names describe the architecture families this class builds. Impact and
+            // readiness were stamped. Nothing measured them. Empty means unmeasured.
             return new List<TechnologyBreakthrough>
             {
                 new TechnologyBreakthrough
                 {
                     Name = "Variable Geometry Technology",
                     Description = "Shape-shifting engine components",
-                    Impact = "High",
-                    ReadinessLevel = "TRL 6"
+                    Impact = string.Empty,
+                    ReadinessLevel = string.Empty
                 },
                 new TechnologyBreakthrough
                 {
                     Name = "Modular Architecture",
                     Description = "Standardized component system",
-                    Impact = "Medium",
-                    ReadinessLevel = "TRL 7"
+                    Impact = string.Empty,
+                    ReadinessLevel = string.Empty
                 },
                 new TechnologyBreakthrough
                 {
                     Name = "Distributed Propulsion",
                     Description = "Multi-engine coordination",
-                    Impact = "High",
-                    ReadinessLevel = "TRL 5"
+                    Impact = string.Empty,
+                    ReadinessLevel = string.Empty
                 },
                 new TechnologyBreakthrough
                 {
                     Name = "Hybrid Electric Propulsion",
                     Description = "Electric-combustion hybrid",
-                    Impact = "Medium",
-                    ReadinessLevel = "TRL 6"
+                    Impact = string.Empty,
+                    ReadinessLevel = string.Empty
                 },
                 new TechnologyBreakthrough
                 {
                     Name = "Nuclear Thermal Propulsion",
                     Description = "Nuclear-powered propulsion",
-                    Impact = "Very High",
-                    ReadinessLevel = "TRL 4"
+                    Impact = string.Empty,
+                    ReadinessLevel = string.Empty
                 }
             };
         }
 
         private DevelopmentRoadmap GenerateDevelopmentRoadmap()
         {
+            // Phase names describe a development sequence. Durations were stamped.
+            // Nothing measured them. Empty means unmeasured.
             return new DevelopmentRoadmap
             {
                 Phase1 = new DevelopmentPhase
                 {
                     Name = "Technology Validation",
-                    Duration = "2 years",
+                    Duration = string.Empty,
                     Objectives = new[] { "Validate core technologies", "Establish safety protocols", "Begin testing" }
                 },
                 Phase2 = new DevelopmentPhase
                 {
                     Name = "Prototype Development",
-                    Duration = "3 years",
+                    Duration = string.Empty,
                     Objectives = new[] { "Build full-scale prototypes", "Conduct comprehensive testing", "Refine designs" }
                 },
                 Phase3 = new DevelopmentPhase
                 {
                     Name = "Production Readiness",
-                    Duration = "2 years",
+                    Duration = string.Empty,
                     Objectives = new[] { "Establish production lines", "Certify for flight", "Begin deployment" }
                 }
             };

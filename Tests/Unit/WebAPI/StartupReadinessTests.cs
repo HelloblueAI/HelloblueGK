@@ -12,6 +12,7 @@ using Microsoft.Extensions.Hosting;
 
 namespace HelloblueGK.Tests.Unit.WebAPI;
 
+[Collection("WebApiFactory")]
 public sealed class StartupReadinessTests
 {
     [Fact]

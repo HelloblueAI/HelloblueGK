@@ -38,6 +38,7 @@ using Npgsql;
 
 namespace HelloblueGK.Tests.Unit.WebAPI;
 
+[Collection("WebApiFactory")]
 public class SecurityHardeningTests
 {
     [Fact]
@@ -2651,9 +2652,24 @@ public class SecurityHardeningTests
         {
             var client = base.CreateClient(options);
             var readiness = Services.GetRequiredService<StartupReadinessState>();
-            if (!SpinWait.SpinUntil(() => readiness.IsReady, TimeSpan.FromSeconds(60)))
+            var lifetime = Services.GetRequiredService<IHostApplicationLifetime>();
+            var deadline = Environment.TickCount64 + TimeSpan.FromSeconds(60).TotalMilliseconds;
+            while (!readiness.IsReady)
             {
-                throw new TimeoutException("Timed out waiting for application startup initialization to complete.");
+                if (lifetime.ApplicationStopping.IsCancellationRequested)
+                {
+                    throw new InvalidOperationException(
+                        "Application startup initialization failed or the host stopped before readiness was reached.");
+                }
+
+                if (Environment.TickCount64 >= deadline)
+                {
+                    throw new TimeoutException(
+                        "Timed out waiting for application startup initialization to complete.");
+                }
+
+                // Yield under CI parallel load; SpinWait starves startup DB work on shared runners.
+                Thread.Sleep(50);
             }
 
             return client;
