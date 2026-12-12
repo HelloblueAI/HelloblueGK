@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using FluentAssertions;
 using HB_NLP_Research_Lab.AI;
@@ -8,9 +9,10 @@ using Xunit;
 namespace HelloblueGK.Tests.Unit.Core;
 
 /// <summary>
-/// Autonomous testing used to publish thrust, efficiency, reliability, and a
-/// duration that were never measured. Those fields stay unset, and a missing
-/// sample does not count as zero performance in the average.
+/// Autonomous testing used to publish thrust, efficiency, reliability, a
+/// duration, and coverage that were never measured. Those fields stay unset.
+/// A scenario count is not coverage. A missing sample does not count as zero
+/// performance in the average.
 /// </summary>
 public class AutonomousTestStandInTests
 {
@@ -20,8 +22,15 @@ public class AutonomousTestStandInTests
         var result = await new AutonomousEngineDesigner()
             .DesignAndRunAutonomousTestsAsync(new EngineArchitecture());
 
-        result.TestScenarios.Should().NotBeEmpty();
+        result.TestScenarios.Select(scenario => scenario.Name).Should().Equal(
+            "High-Thrust Test",
+            "Efficiency Test",
+            "Reliability Test",
+            "Thermal Test",
+            "Structural Test");
         result.TestResults.Should().HaveCount(result.TestScenarios.Count);
+        result.TestCoverage.Should().Be(0);
+        result.Analysis.TestCoverage.Should().Be(0);
         result.TestAccuracy.Should().Be(0);
         result.Analysis.PassRate.Should().Be(0);
         result.Analysis.AveragePerformance.Should().Be(0);
@@ -77,6 +86,23 @@ public class AutonomousTestStandInTests
         AutonomousEngineDesigner
             .AverageReportedMetric(measured, "Efficiency")
             .Should().BeApproximately(0.25, 1e-9);
+    }
+
+    [Fact]
+    public void TestCoverage_ScenarioCountIsNotCoverage()
+    {
+        AutonomousEngineDesigner.TestCoverage(null).Should().Be(0);
+        AutonomousEngineDesigner.TestCoverage(new List<TestScenario>()).Should().Be(0);
+
+        var named = new List<TestScenario>
+        {
+            new() { Name = "High-Thrust Test" },
+            new() { Name = "Efficiency Test" },
+            new() { Name = "Reliability Test" },
+            new() { Name = "Thermal Test" },
+            new() { Name = "Structural Test" }
+        };
+        AutonomousEngineDesigner.TestCoverage(named).Should().Be(0);
     }
 
     [Fact]
