@@ -1,3 +1,4 @@
+using System.Reflection;
 using FluentAssertions;
 using HB_NLP_Research_Lab.Core;
 
@@ -168,6 +169,123 @@ public class ValidationEngineTests
 
         var summary = await engine.GenerateValidationSummaryAsync();
         summary.TotalEnginesValidated.Should().Be(ValidationEngine.MaxValidationHistoryEntries);
+    }
+
+    [Fact]
+    public async Task GenerateValidationSummaryAsync_PerfectRatio_MeetsReportGate()
+    {
+        var engine = new ValidationEngine();
+        SeedOverall(engine, "PerfectEngine", 1.0);
+
+        var summary = await engine.GenerateValidationSummaryAsync();
+
+        summary.AverageAccuracy.Should().Be(1.0);
+        summary.HighestAccuracy.Should().Be(1.0);
+        summary.LowestAccuracy.Should().Be(1.0);
+        summary.ValidationScore.Should().Be(1.0);
+        summary.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task GenerateValidationSummaryAsync_ReportGate_IsInclusive()
+    {
+        var engine = new ValidationEngine();
+        SeedOverall(engine, "GateEngine", 0.99);
+
+        var summary = await engine.GenerateValidationSummaryAsync();
+
+        summary.AverageAccuracy.Should().Be(0.99);
+        summary.ValidationScore.Should().Be(0.99);
+        summary.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task GenerateValidationSummaryAsync_BelowReportGate_StaysInvalid()
+    {
+        var engine = new ValidationEngine();
+        SeedOverall(engine, "ShortEngine", 0.989);
+
+        var summary = await engine.GenerateValidationSummaryAsync();
+
+        summary.AverageAccuracy.Should().Be(0.989);
+        summary.ValidationScore.Should().Be(0.989);
+        summary.IsValid.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task GenerateValidationSummaryAsync_MixedRatios_UseTheAverage()
+    {
+        var engine = new ValidationEngine();
+        SeedOverall(engine, "PerfectEngine", 1.0);
+        SeedOverall(engine, "MissEngine", 0.0);
+
+        var summary = await engine.GenerateValidationSummaryAsync();
+
+        summary.AverageAccuracy.Should().Be(0.5);
+        summary.HighestAccuracy.Should().Be(1.0);
+        summary.LowestAccuracy.Should().Be(0.0);
+        summary.ValidationScore.Should().Be(0.5);
+        summary.IsValid.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public async Task GenerateValidationSummaryAsync_NonFiniteRatio_StaysInvalid(double overall)
+    {
+        var engine = new ValidationEngine();
+        SeedOverall(engine, "NonFiniteEngine", overall);
+
+        var summary = await engine.GenerateValidationSummaryAsync();
+
+        summary.AverageAccuracy.Should().Be(0);
+        summary.ValidationScore.Should().Be(0);
+        summary.IsValid.Should().BeFalse();
+    }
+
+    [Fact]
+    public void GenerateValidationSummary_PerfectRatio_MeetsReportGate()
+    {
+        var engine = new ValidationEngine();
+        SeedOverall(engine, "PerfectEngine", 1.0);
+
+        var summary = engine.GenerateValidationSummary();
+
+        summary.AverageAccuracy.Should().Be(1.0);
+        summary.ValidationScore.Should().Be(1.0);
+        summary.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void GenerateValidationSummary_BelowReportGate_StaysInvalid()
+    {
+        var engine = new ValidationEngine();
+        SeedOverall(engine, "ShortEngine", 0.989);
+
+        var summary = engine.GenerateValidationSummary();
+
+        summary.AverageAccuracy.Should().Be(0.989);
+        summary.ValidationScore.Should().Be(0.989);
+        summary.IsValid.Should().BeFalse();
+    }
+
+    private static void SeedOverall(ValidationEngine engine, string engineId, double overall)
+    {
+        var result = new ValidationResult
+        {
+            EngineId = engineId,
+            TestResults = new Dictionary<string, double>
+            {
+                ["Overall"] = overall
+            }
+        };
+
+        var field = typeof(ValidationEngine).GetField(
+            "_validationResults",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        var results = (List<ValidationResult>)field!.GetValue(engine)!;
+        results.Add(result);
     }
 }
 
