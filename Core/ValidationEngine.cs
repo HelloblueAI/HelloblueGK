@@ -24,6 +24,11 @@ namespace HB_NLP_Research_Lab.Core
     {
         public const int MaxValidationHistoryEntries = 256;
 
+        /// <summary>
+        /// Report and summary share this 0–1 ratio. 1.0 is a perfect comparison.
+        /// </summary>
+        private const double MeasuredAccuracyGate = 0.99;
+
         private readonly object _historyLock = new();
         private readonly Dictionary<string, TestData> _testDataDatabase;
         private readonly List<ValidationResult> _validationResults;
@@ -116,7 +121,7 @@ namespace HB_NLP_Research_Lab.Core
                 TestData = testData,
                 SimulationResults = simulationResults,
                 ValidationMetrics = metrics,
-                IsValidated = metrics.OverallAccuracy >= 0.99, // 99% accuracy threshold
+                IsValidated = metrics.OverallAccuracy >= MeasuredAccuracyGate, // 99% accuracy threshold
                 ValidationTimestamp = DateTime.UtcNow,
                 ValidationScore = metrics.OverallAccuracy,
                 OverallAccuracy = metrics.OverallAccuracy
@@ -173,7 +178,7 @@ namespace HB_NLP_Research_Lab.Core
                 };
             }
             
-            var accuracies = snapshot.Select(r => r.TestResults.GetValueOrDefault("Overall", 0.0)).ToList();
+            var accuracies = snapshot.Select(GetValidationResultAccuracy).ToList();
             var averageAccuracy = accuracies.Average();
             var highestAccuracy = accuracies.Max();
             var lowestAccuracy = accuracies.Min();
@@ -186,7 +191,7 @@ namespace HB_NLP_Research_Lab.Core
                 LowestAccuracy = lowestAccuracy,
                 ValidatedEngines = snapshot.Select(r => r.EngineId).ToList(),
                 ValidationTimestamp = DateTime.UtcNow,
-                IsValid = averageAccuracy > 90.0,
+                IsValid = IsMeasuredAccuracyValid(averageAccuracy),
                 ValidationScore = averageAccuracy,
                 CriticalIssues = 0,
                 Warnings = 0
@@ -424,14 +429,17 @@ namespace HB_NLP_Research_Lab.Core
                 .Select(GetValidationResultAccuracy)
                 .ToList();
 
+            var averageAccuracy = resultAccuracies.Average();
             var summary = new ValidationSummary
             {
                 TotalEnginesValidated = snapshot.Count,
-                AverageAccuracy = resultAccuracies.Average(),
+                AverageAccuracy = averageAccuracy,
                 HighestAccuracy = resultAccuracies.Max(),
                 LowestAccuracy = resultAccuracies.Min(),
                 ValidatedEngines = snapshot.Select(v => v.EngineId).ToList(),
-                ValidationTimestamp = DateTime.UtcNow
+                ValidationTimestamp = DateTime.UtcNow,
+                IsValid = IsMeasuredAccuracyValid(averageAccuracy),
+                ValidationScore = averageAccuracy
             };
 
             Console.WriteLine($"[Validation] Summary: {summary.TotalEnginesValidated} engines validated");
@@ -440,6 +448,11 @@ namespace HB_NLP_Research_Lab.Core
             Console.WriteLine($"[Validation] Lowest accuracy: {summary.LowestAccuracy:P2}");
 
             return summary;
+        }
+
+        private static bool IsMeasuredAccuracyValid(double averageAccuracy)
+        {
+            return double.IsFinite(averageAccuracy) && averageAccuracy >= MeasuredAccuracyGate;
         }
 
         private static double GetValidationResultAccuracy(ValidationResult validationResult)
