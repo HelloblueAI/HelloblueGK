@@ -126,8 +126,7 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Cryptographic",
                     Severity = VulnerabilitySeverity.Critical,
                     Description = "Cryptographic security controls not compliant",
-                    RemediationRequired = true,
-                    CVE = "CVE-2024-XXXX"
+                    RemediationRequired = true
                 });
             }
         }
@@ -157,8 +156,7 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Network",
                     Severity = VulnerabilitySeverity.High,
                     Description = "Network security controls not fully implemented",
-                    RemediationRequired = true,
-                    CVE = "CVE-2024-XXXX"
+                    RemediationRequired = true
                 });
             }
         }
@@ -188,8 +186,7 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Application",
                     Severity = VulnerabilitySeverity.High,
                     Description = "Application security controls need improvement",
-                    RemediationRequired = true,
-                    CVE = "CVE-2024-XXXX"
+                    RemediationRequired = true
                 });
             }
         }
@@ -219,8 +216,7 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Physical",
                     Severity = VulnerabilitySeverity.Medium,
                     Description = "Physical security controls need enhancement",
-                    RemediationRequired = true,
-                    CVE = "CVE-2024-XXXX"
+                    RemediationRequired = true
                 });
             }
         }
@@ -250,8 +246,7 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Access Control",
                     Severity = VulnerabilitySeverity.High,
                     Description = "Access control mechanisms need improvement",
-                    RemediationRequired = true,
-                    CVE = "CVE-2024-XXXX"
+                    RemediationRequired = true
                 });
             }
         }
@@ -281,8 +276,7 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Data Protection",
                     Severity = VulnerabilitySeverity.Critical,
                     Description = "Data protection controls need enhancement",
-                    RemediationRequired = true,
-                    CVE = "CVE-2024-XXXX"
+                    RemediationRequired = true
                 });
             }
         }
@@ -312,8 +306,7 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Incident Response",
                     Severity = VulnerabilitySeverity.High,
                     Description = "Incident response capabilities need improvement",
-                    RemediationRequired = true,
-                    CVE = "CVE-2024-XXXX"
+                    RemediationRequired = true
                 });
             }
         }
@@ -343,8 +336,7 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Compliance",
                     Severity = VulnerabilitySeverity.Medium,
                     Description = "Compliance controls need enhancement",
-                    RemediationRequired = true,
-                    CVE = "CVE-2024-XXXX"
+                    RemediationRequired = true
                 });
             }
         }
