@@ -12,7 +12,7 @@ namespace HelloblueGK.Tests.Unit.Aerospace;
 /// 0.88, and 0.96. Nothing was measured, and a request spec is not a result, so
 /// the level and the average that only restates it stay unset.
 /// The summary used to stamp breakthrough impact and readiness, and roadmap
-/// durations. Those stay empty. Family names and phase names stay.
+/// durations and objectives. Those stay empty. Family names and phase names stay.
 /// </summary>
 public class RevolutionaryArchitectureInnovationStandInTests
 {
@@ -114,5 +114,8 @@ public class RevolutionaryArchitectureInnovationStandInTests
         summary.FutureDevelopmentRoadmap.Phase1.Duration.Should().BeEmpty();
         summary.FutureDevelopmentRoadmap.Phase2.Duration.Should().BeEmpty();
         summary.FutureDevelopmentRoadmap.Phase3.Duration.Should().BeEmpty();
+        summary.FutureDevelopmentRoadmap.Phase1.Objectives.Should().BeEmpty();
+        summary.FutureDevelopmentRoadmap.Phase2.Objectives.Should().BeEmpty();
+        summary.FutureDevelopmentRoadmap.Phase3.Objectives.Should().BeEmpty();
     }
 }
