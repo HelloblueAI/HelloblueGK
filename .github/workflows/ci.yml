@@ -175,6 +175,8 @@ jobs:
         dotnet restore HelloblueGK.csproj
         dotnet restore WebAPI/HelloblueGK.WebAPI.csproj
         dotnet restore Tests/HelloblueGK.Tests.csproj
+        dotnet restore Tools/CertificationGate/CertificationGate.csproj
+        dotnet restore PlasticityDemo/PlasticityDemo.csproj
 
     - name: Test vulnerable-package detector
       run: |
