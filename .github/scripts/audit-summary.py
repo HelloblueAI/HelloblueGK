@@ -26,12 +26,14 @@ def load_reports(results_dir: Path) -> list[dict]:
     if not results_dir.exists():
         return reports
     for path in sorted(results_dir.glob("*.json")):
+        if path.name == "semgrep-full.json":
+            continue
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             data = {"check": path.stem, "status": "fail", "error": "invalid JSON"}
-        if "check" not in data:
-            data["check"] = path.stem
+        if not isinstance(data, dict) or "check" not in data or "status" not in data:
+            continue
         reports.append(data)
     reports.sort(key=lambda r: CHECK_ORDER.index(r["check"]) if r["check"] in CHECK_ORDER else 999)
     return reports

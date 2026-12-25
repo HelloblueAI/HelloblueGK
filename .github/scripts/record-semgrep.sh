@@ -39,6 +39,9 @@ else:
     except json.JSONDecodeError as exc:
         gate_error = f"semgrep-full.json invalid JSON: {exc}"
     else:
+        errors = data.get("errors", []) or []
+        if errors:
+            gate_error = f"semgrep reported {len(errors)} analysis error(s)"
         findings = data.get("results", []) or []
 
 def is_custom_rule(check_id: str) -> bool:

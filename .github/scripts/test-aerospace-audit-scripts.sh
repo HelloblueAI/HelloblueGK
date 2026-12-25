@@ -70,6 +70,21 @@ else
   echo "SKIP pip-audit integration (pip-audit not installed)"
 fi
 
+echo "=== pip-audit: pyproject is not a requirements file ==="
+pyproject_dir="$TMP/with-pyproject"
+mkdir -p "$pyproject_dir"
+printf '%s\n' '[project]' 'name = "demo"' 'version = "0.1.0"' >"$pyproject_dir/pyproject.toml"
+assert_rc "pip-audit pyproject without lock fails closed" 1 \
+  python3 "$SCRIPT_DIR/pip_audit_scan.py" --repo "$pyproject_dir" --output "$out"
+
+echo "=== pip-audit: scanner error is not a clean report ==="
+fake_pip_dir="$TMP/fake-pip-audit"
+mkdir -p "$fake_pip_dir"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "resolution failed" >&2' 'exit 1' >"$fake_pip_dir/pip-audit"
+chmod +x "$fake_pip_dir/pip-audit"
+assert_rc "pip-audit exit 1 without JSON fails" 1 \
+  env PATH="$fake_pip_dir:$PATH" python3 "$SCRIPT_DIR/pip_audit_scan.py" --repo "$manifest_dir" --output "$out"
+
 echo "=== banned-api audit fixtures ==="
 assert_rc "banned-api clean temp repo" 0 \
   python3 "$SCRIPT_DIR/banned-api-audit.py" --repo "$NO_MANIFEST_DIR" --output "$TMP/banned.json"
@@ -157,6 +172,21 @@ assert mod.spdx_compliance("GPL-3.0-only", allowed, copyleft) == "copyleft"
 print("spdx ok")
 PY
 pass "SPDX OR/AND/parens"
+
+echo "=== NuGet floating versions and list-item action pins ==="
+python3 - <<'PY' "$SCRIPT_DIR"
+import importlib.util
+import sys
+from pathlib import Path
+
+script = Path(sys.argv[1]) / "dependency_pinning_license.py"
+spec = importlib.util.spec_from_file_location("dpl", script)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+assert mod.ACTION_USES_RE.search("      - uses: actions/checkout@main")
+print("pinning helpers ok")
+PY
+pass "action pin regex matches list-item uses"
 
 echo "=== C# operator complexity counting ==="
 python3 - <<'PY' "$SCRIPT_DIR/cyclomatic-audit.py"

@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 FIXTURE_EXCLUDE = ".github/scripts/fixtures"
@@ -53,8 +54,45 @@ def _extract_json_blob(stdout: str, stderr: str) -> str:
     return ""
 
 
+def requirements_from_uv_lock(lock_path: Path) -> Path:
+    """Write pinned name==version lines from a uv.lock file.
+
+    pip-audit does not accept pyproject.toml as a requirements file, and this
+    pip-audit release does not treat uv.lock as a lockfile. The lock is the
+    resolved dependency set, so the audit reads those pins.
+    """
+    packages: list[str] = []
+    name: str | None = None
+    for line in lock_path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("name = "):
+            name = line.split("=", 1)[1].strip().strip('"')
+        elif line.startswith("version = ") and name:
+            version = line.split("=", 1)[1].strip().strip('"')
+            if name != "hellobluegk-cad":
+                packages.append(f"{name}=={version}")
+            name = None
+    if not packages:
+        raise RuntimeError(f"uv.lock at {lock_path} contained no auditable packages")
+    handle = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8")
+    with handle:
+        handle.write("\n".join(packages) + "\n")
+    return Path(handle.name)
+
+
+def audit_target(manifest: Path) -> Path:
+    if manifest.name != "pyproject.toml":
+        return manifest
+    lock_path = manifest.with_name("uv.lock")
+    if not lock_path.is_file():
+        raise RuntimeError(
+            f"{manifest} has no sibling uv.lock; refusing to audit pyproject.toml as a requirements file"
+        )
+    return requirements_from_uv_lock(lock_path)
+
+
 def run_pip_audit(manifest: Path) -> tuple[str, list[dict]]:
-    cmd = ["pip-audit", "-r", str(manifest), "--format", "json"]
+    target = audit_target(manifest)
+    cmd = ["pip-audit", "-r", str(target), "--format", "json"]
     env = os.environ.copy()
     env.setdefault("TMPDIR", "/tmp")
     proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
@@ -63,13 +101,21 @@ def run_pip_audit(manifest: Path) -> tuple[str, list[dict]]:
             f"pip-audit error on {manifest}: {proc.stderr or proc.stdout}"
         )
     raw = _extract_json_blob(proc.stdout, proc.stderr)
+    if not raw:
+        raise RuntimeError(
+            f"pip-audit produced no JSON for {manifest}: {proc.stderr or proc.stdout}"
+        )
     try:
-        data = json.loads(raw or "[]")
+        data = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise RuntimeError(
             f"pip-audit JSON parse failed for {manifest}: {exc}; output={raw[:500]!r}"
         ) from exc
     deps = data if isinstance(data, list) else (data.get("dependencies", []) or [])
+    if proc.returncode == 1 and not deps:
+        raise RuntimeError(
+            f"pip-audit exited 1 without a dependency report for {manifest}: {proc.stderr or proc.stdout}"
+        )
     findings: list[dict] = []
     for dep in deps:
         for vuln in dep.get("vulns", []) or []:
@@ -84,6 +130,10 @@ def run_pip_audit(manifest: Path) -> tuple[str, list[dict]]:
             )
     if findings:
         return "vulnerable", findings
+    if proc.returncode == 1:
+        raise RuntimeError(
+            f"pip-audit exited 1 without vulnerability findings for {manifest}: {proc.stderr or proc.stdout}"
+        )
     return "clean", []
 
 

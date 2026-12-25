@@ -16,8 +16,8 @@
     "BSL-1.0",
     "PostgreSQL"
   ],
-  "packageLicenseOverrides": {
-    "FluentAssertions": "Apache-2.0"
+  "reviewedFileLicenses": {
+    "FluentAssertions": "Xceed Community License Agreement (non-commercial; nuspec license type=file)"
   },
   "copyleftReportOnly": [
     "LGPL-2.1-only",

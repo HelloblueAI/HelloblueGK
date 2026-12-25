@@ -142,12 +142,19 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
       - name: Run Semgrep
         id: semgrep
         env:
           SEMGREP_SEND_METRICS: off
         run: |
-          pip install semgrep
+          python -m venv "$RUNNER_TEMP/semgrep-venv"
+          "$RUNNER_TEMP/semgrep-venv/bin/pip" install semgrep
+          export PATH="$RUNNER_TEMP/semgrep-venv/bin:$PATH"
           chmod +x .github/scripts/record-semgrep.sh
           SEMGREP_OUTPUT=audit-results/semgrep.json .github/scripts/record-semgrep.sh
 
@@ -183,10 +190,12 @@ jobs:
 
       - name: Test coverage gate (XPlat Cobertura)
         run: |
-          mkdir -p TestResults audit-results
+          mkdir -p audit-results
           attempt=1
           test_ok=0
           while [ "$attempt" -le 3 ]; do
+            rm -rf TestResults
+            mkdir -p TestResults
             if dotnet test Tests/HelloblueGK.Tests.csproj -c Release --no-build \
               --filter "Category!=Performance" \
               --collect:"XPlat Code Coverage" \
@@ -255,7 +264,7 @@ jobs:
         id: summary
         run: |
           mkdir -p consolidated-audit audit-results
-          find downloaded-audit -name '*.json' -exec cp {} audit-results/ \; 2>/dev/null || true
+          find downloaded-audit -name '*.json' ! -name 'semgrep-full.json' -exec cp {} audit-results/ \; 2>/dev/null || true
           python3 -c "import json; json.dump({
             'dependency-audit': '${{ needs.dependency-audit.result }}',
             'secret-scan': '${{ needs.secret-scan.result }}',

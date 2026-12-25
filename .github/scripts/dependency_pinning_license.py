@@ -15,7 +15,7 @@ PACKAGE_REF_RE = re.compile(
     r'<PackageReference\s+Include="([^"]+)"\s+Version="([^"]*)"',
     re.IGNORECASE,
 )
-ACTION_USES_RE = re.compile(r"^\s*uses:\s+(\S+)", re.MULTILINE)
+ACTION_USES_RE = re.compile(r"^\s*-?\s*uses:\s+(\S+)", re.MULTILINE)
 SHA_PIN_RE = re.compile(r"@[0-9a-f]{40}$")
 TAG_PIN_RE = re.compile(r"@[vV]?[0-9]+(?:\.[0-9]+)*$")
 BRANCH_PIN_RE = re.compile(r"@(main|master|develop|HEAD)$", re.IGNORECASE)
@@ -87,7 +87,7 @@ def check_nuget_pinning(repo: Path) -> list[dict]:
     for csproj in find_csproj_files(repo):
         text = csproj.read_text(encoding="utf-8")
         for pkg, version in PACKAGE_REF_RE.findall(text):
-            if not version or version.strip() == "*":
+            if not version or "*" in version:
                 findings.append(
                     {
                         "severity": "fail",
@@ -125,13 +125,20 @@ def fetch_nuget_license(package: str, version: str) -> str | None:
     root = ET.fromstring(xml_bytes)
     license_expression = None
     license_text = None
+    license_type = None
     for elem in root.iter():
         tag = elem.tag.rsplit("}", 1)[-1]
         if tag == "licenseExpression" and elem.text:
             license_expression = elem.text.strip()
         elif tag == "license" and elem.text:
             license_text = elem.text.strip()
-    return license_expression or license_text
+            license_type = (elem.attrib.get("type") or "").strip().lower()
+    if license_expression:
+        return license_expression
+    # A file license names a bundled file. The filename is not an SPDX identifier.
+    if license_type == "file":
+        return None
+    return license_text
 
 
 def check_nuget_licenses(repo: Path, allowlist: dict) -> list[dict]:
@@ -151,8 +158,20 @@ def check_nuget_licenses(repo: Path, allowlist: dict) -> list[dict]:
             if key in seen:
                 continue
             seen.add(key)
-            overrides = allowlist.get("packageLicenseOverrides", {}) or {}
-            license_id = overrides.get(pkg) or fetch_nuget_license(pkg, ver)
+            reviewed = allowlist.get("reviewedFileLicenses", {}) or {}
+            license_id = fetch_nuget_license(pkg, ver)
+            if not license_id and pkg in reviewed:
+                findings.append(
+                    {
+                        "severity": "advisory",
+                        "kind": "nuget-license-file-reviewed",
+                        "package": pkg,
+                        "version": ver,
+                        "license": reviewed[pkg],
+                        "message": "NuGet license is a bundled file, not an SPDX identifier",
+                    }
+                )
+                continue
             if not license_id:
                 findings.append(
                     {
