@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "standards": [
+    "NPR 7150.2D (SWE-135, SWE-065/066, SWE-081, SWE-156/157)",
+    "NASA-STD-8739.8B",
+    "JPL Institutional Coding Standard (Power of Ten, adapted)",
+    "SpaceX continuous verification on every change"
+  ],
+  "cyclomaticComplexity": {
+    "advisoryThreshold": 15,
+    "failThreshold": 56,
+    "failComparison": "strictly-greater-than (complexity 56 is advisory; 57+ fails)",
+    "rationale": [
+      "JPL recommends keeping cyclomatic complexity at or below 10 for safety-critical flight software.",
+      "This repository's pre-existing production code exceeds that bar in places; advisory reporting uses 15 so",
+      "every elevated method is visible without hiding legacy debt. Boolean operators (&&/||/?:) are counted",
+      "per McCabe; legacy peaks near 55 remain advisory until refactored. The hard gate at 56 fails only on",
+      "complexity that materially exceeds current legacy peaks and impedes verification (8739.8B evidence)."
+    ]
+  },
+  "coverage": {
+    "minLineCoverage": 57.0,
+    "minBranchCoverage": 55.0,
+    "source": "Certification/Artifacts/coverage-floors.json overall floors (measured ~58.01% line, ~56.39% branch)"
+  },
+  "pythonScripts": {
+    "standaloneScriptCount": 5,
+    "note": "No requirements.txt or pyproject.toml at repo root; pip-audit runs only when a manifest is present."
+  }
+}
