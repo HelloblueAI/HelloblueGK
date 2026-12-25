@@ -343,6 +343,12 @@ namespace HB_NLP_Research_Lab.Core
                 report.SecurityHealth.Status
             };
 
+            // Configuration errors are published on the report but were omitted here,
+            // so comprehensive and summary endpoints could stay Healthy while
+            // GetConfigurationHealthAsync reported IsHealthy false.
+            if (report.ConfigurationHealth is null || !report.ConfigurationHealth.IsHealthy)
+                statuses.Add(AdvancedHealthStatus.Unhealthy);
+
             if (statuses.Any(s => s == AdvancedHealthStatus.Unhealthy))
                 return AdvancedHealthStatus.Unhealthy;
 
