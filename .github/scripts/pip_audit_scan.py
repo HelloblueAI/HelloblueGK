@@ -107,9 +107,13 @@ def audit_target(manifest: Path) -> Path:
 
 def run_pip_audit(manifest: Path) -> tuple[str, list[dict]]:
     target = audit_target(manifest)
-    cmd = ["pip-audit", "-r", str(target), "--format", "json"]
+    cmd = ["pip-audit", "-r", str(target), "--format", "json", "--progress-spinner", "off"]
     env = os.environ.copy()
     env.setdefault("TMPDIR", "/tmp")
+    # The workflow sets PIP_AUDIT_OUTPUT for this wrapper's report path.
+    # pip-audit treats the same variable as its own --output destination, which
+    # sends the JSON report to that file and leaves stdout empty.
+    env["PIP_AUDIT_OUTPUT"] = "stdout"
     proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
     if proc.returncode not in (0, 1):
         raise RuntimeError(

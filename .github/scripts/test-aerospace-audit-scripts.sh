@@ -77,6 +77,22 @@ printf '%s\n' '[project]' 'name = "demo"' 'version = "0.1.0"' >"$pyproject_dir/p
 assert_rc "pip-audit pyproject without lock fails closed" 1 \
   python3 "$SCRIPT_DIR/pip_audit_scan.py" --repo "$pyproject_dir" --output "$out"
 
+echo "=== pip-audit: workflow output path must not steal scanner JSON ==="
+if command -v pip-audit >/dev/null 2>&1; then
+  stolen="$TMP/stolen-pip-audit.json"
+  printf '%s\n' 'urllib3==1.26.2' >"$manifest_dir/requirements-ci.txt"
+  assert_rc "pip-audit still parses JSON when PIP_AUDIT_OUTPUT is set" 1 \
+    env TMPDIR=/tmp PIP_AUDIT_OUTPUT="$stolen" \
+    python3 "$SCRIPT_DIR/pip_audit_scan.py" --repo "$manifest_dir" --output "$out"
+  if grep -q 'findings' "$out" && grep -q 'id' "$out"; then
+    pass "pip-audit report survives PIP_AUDIT_OUTPUT collision"
+  else
+    fail "pip-audit report survives PIP_AUDIT_OUTPUT collision"
+  fi
+else
+  echo "SKIP pip-audit output collision (pip-audit not installed)"
+fi
+
 echo "=== pip-audit: scanner error is not a clean report ==="
 fake_pip_dir="$TMP/fake-pip-audit"
 mkdir -p "$fake_pip_dir"

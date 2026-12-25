@@ -160,6 +160,9 @@ Cad/output/
 *.stp
 *.stl
 
+## Security audit scratch output ##
+audit-results/
+
 ## Logs ##
 *.log
 logs/
