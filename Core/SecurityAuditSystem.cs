@@ -4,7 +4,6 @@ using System.Threading.Tasks;
 using System.Security.Cryptography;
 using System.Text;
 using System.IO;
-using System.Linq;
 
 namespace HB_NLP_Research_Lab.Core
 {
@@ -115,7 +114,6 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Cryptographic",
                     Name = "FIPS 140-2 Compliance",
                     Status = "Active",
-                    Effectiveness = 0.99,
                     LastUpdated = DateTime.UtcNow
                 });
             }
@@ -145,7 +143,6 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Network",
                     Name = "Zero Trust Architecture",
                     Status = "Active",
-                    Effectiveness = 0.98,
                     LastUpdated = DateTime.UtcNow
                 });
             }
@@ -175,7 +172,6 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Application",
                     Name = "OWASP Top 10 Protection",
                     Status = "Active",
-                    Effectiveness = 0.97,
                     LastUpdated = DateTime.UtcNow
                 });
             }
@@ -205,7 +201,6 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Physical",
                     Name = "Multi-Layer Physical Security",
                     Status = "Active",
-                    Effectiveness = 0.96,
                     LastUpdated = DateTime.UtcNow
                 });
             }
@@ -235,7 +230,6 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Access Control",
                     Name = "Zero Trust Access",
                     Status = "Active",
-                    Effectiveness = 0.98,
                     LastUpdated = DateTime.UtcNow
                 });
             }
@@ -265,7 +259,6 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Data Protection",
                     Name = "Comprehensive Data Security",
                     Status = "Active",
-                    Effectiveness = 0.97,
                     LastUpdated = DateTime.UtcNow
                 });
             }
@@ -295,7 +288,6 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Incident Response",
                     Name = "Comprehensive Incident Management",
                     Status = "Active",
-                    Effectiveness = 0.95,
                     LastUpdated = DateTime.UtcNow
                 });
             }
@@ -325,7 +317,6 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Compliance",
                     Name = "Multi-Standard Compliance",
                     Status = "Active",
-                    Effectiveness = 0.96,
                     LastUpdated = DateTime.UtcNow
                 });
             }
@@ -343,28 +334,12 @@ namespace HB_NLP_Research_Lab.Core
 
         private double CalculateOverallSecurityScore(SecurityAuditReport report)
         {
-            if (report.Controls.Count == 0) return 0.0;
+            // A boolean checklist pass is not a measured effectiveness. Score the
+            // fraction of assessed objectives that the supplied evidence met.
+            var assessed = report.Controls.Count + report.Vulnerabilities.Count;
+            if (assessed == 0) return 0.0;
 
-            var totalEffectiveness = report.Controls.Sum(c => c.Effectiveness);
-            var averageEffectiveness = totalEffectiveness / report.Controls.Count;
-
-            // Penalize for vulnerabilities
-            var vulnerabilityPenalty = report.Vulnerabilities.Sum(v => GetVulnerabilityPenalty(v.Severity));
-            var finalScore = Math.Max(0.0, averageEffectiveness - vulnerabilityPenalty);
-
-            return Math.Min(1.0, finalScore);
-        }
-
-        private double GetVulnerabilityPenalty(VulnerabilitySeverity severity)
-        {
-            return severity switch
-            {
-                VulnerabilitySeverity.Low => 0.01,
-                VulnerabilitySeverity.Medium => 0.05,
-                VulnerabilitySeverity.High => 0.10,
-                VulnerabilitySeverity.Critical => 0.20,
-                _ => 0.0
-            };
+            return (double)report.Controls.Count / assessed;
         }
     }
 
