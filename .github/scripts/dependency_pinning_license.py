@@ -112,7 +112,12 @@ def check_nuget_pinning(repo: Path) -> list[dict]:
     return findings
 
 
-def fetch_nuget_license(package: str, version: str) -> str | None:
+def fetch_nuget_license(package: str, version: str) -> tuple[str, str | None]:
+    """Return (kind, value).
+
+    kind is ``spdx``, ``file``, or ``unavailable``. A failed download is
+    unavailable, not a reviewed file license.
+    """
     url = (
         f"https://api.nuget.org/v3-flatcontainer/{package.lower()}/"
         f"{version.lower()}/{package.lower()}.nuspec"
@@ -121,7 +126,7 @@ def fetch_nuget_license(package: str, version: str) -> str | None:
         with urllib.request.urlopen(url, timeout=20) as resp:
             xml_bytes = resp.read()
     except urllib.error.URLError:
-        return None
+        return "unavailable", None
     root = ET.fromstring(xml_bytes)
     license_expression = None
     license_text = None
@@ -134,11 +139,13 @@ def fetch_nuget_license(package: str, version: str) -> str | None:
             license_text = elem.text.strip()
             license_type = (elem.attrib.get("type") or "").strip().lower()
     if license_expression:
-        return license_expression
+        return "spdx", license_expression
     # A file license names a bundled file. The filename is not an SPDX identifier.
     if license_type == "file":
-        return None
-    return license_text
+        return "file", None
+    if license_text:
+        return "spdx", license_text
+    return "unavailable", None
 
 
 def check_nuget_licenses(repo: Path, allowlist: dict) -> list[dict]:
@@ -159,8 +166,8 @@ def check_nuget_licenses(repo: Path, allowlist: dict) -> list[dict]:
                 continue
             seen.add(key)
             reviewed = allowlist.get("reviewedFileLicenses", {}) or {}
-            license_id = fetch_nuget_license(pkg, ver)
-            if not license_id and pkg in reviewed:
+            license_kind, license_id = fetch_nuget_license(pkg, ver)
+            if license_kind == "file" and pkg in reviewed:
                 findings.append(
                     {
                         "severity": "advisory",
@@ -172,7 +179,7 @@ def check_nuget_licenses(repo: Path, allowlist: dict) -> list[dict]:
                     }
                 )
                 continue
-            if not license_id:
+            if license_kind != "spdx" or not license_id:
                 findings.append(
                     {
                         "severity": "fail" if allowlist.get("unknownLicenseFailsGate") else "advisory",

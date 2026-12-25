@@ -85,6 +85,29 @@ chmod +x "$fake_pip_dir/pip-audit"
 assert_rc "pip-audit exit 1 without JSON fails" 1 \
   env PATH="$fake_pip_dir:$PATH" python3 "$SCRIPT_DIR/pip_audit_scan.py" --repo "$manifest_dir" --output "$out"
 
+echo "=== pip-audit: uv.lock skips non-registry packages ==="
+python3 - <<'PY' "$SCRIPT_DIR/pip_audit_scan.py" "$TMP"
+import importlib.util
+import sys
+from pathlib import Path
+
+script = Path(sys.argv[1])
+lock = Path(sys.argv[2]) / "uv.lock"
+lock.write_text(
+    '[[package]]\nname = "local-app"\nversion = "0.1.0"\nsource = { editable = "." }\n\n'
+    '[[package]]\nname = "cadquery"\nversion = "2.8.0"\nsource = { registry = "https://pypi.org/simple" }\n',
+    encoding="utf-8",
+)
+spec = importlib.util.spec_from_file_location("pip_audit_scan", script)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+reqs = mod.requirements_from_uv_lock(lock).read_text(encoding="utf-8")
+assert "cadquery==2.8.0" in reqs
+assert "local-app" not in reqs
+print("uv.lock filter ok")
+PY
+pass "uv.lock skips editable local packages"
+
 echo "=== banned-api audit fixtures ==="
 assert_rc "banned-api clean temp repo" 0 \
   python3 "$SCRIPT_DIR/banned-api-audit.py" --repo "$NO_MANIFEST_DIR" --output "$TMP/banned.json"

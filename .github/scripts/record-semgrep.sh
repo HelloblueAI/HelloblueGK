@@ -40,8 +40,14 @@ else:
         gate_error = f"semgrep-full.json invalid JSON: {exc}"
     else:
         errors = data.get("errors", []) or []
-        if errors:
-            gate_error = f"semgrep reported {len(errors)} analysis error(s)"
+        fatal_errors = []
+        for err in errors:
+            level = str(err.get("level", "")).lower()
+            # Warnings such as PartialParsing stay advisory. Missing level fails closed.
+            if level in ("", "error", "fatal"):
+                fatal_errors.append(err)
+        if fatal_errors:
+            gate_error = f"semgrep reported {len(fatal_errors)} analysis error(s)"
         findings = data.get("results", []) or []
 
 def is_custom_rule(check_id: str) -> bool:

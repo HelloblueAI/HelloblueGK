@@ -62,15 +62,30 @@ def requirements_from_uv_lock(lock_path: Path) -> Path:
     resolved dependency set, so the audit reads those pins.
     """
     packages: list[str] = []
-    name: str | None = None
+    current: dict[str, str] = {}
+
+    def flush() -> None:
+        name = current.get("name")
+        version = current.get("version")
+        source = current.get("source", "")
+        if not name or not version:
+            return
+        # Local, editable, and virtual projects are not published distributions.
+        if "registry" not in source:
+            return
+        packages.append(f"{name}=={version}")
+
     for line in lock_path.read_text(encoding="utf-8").splitlines():
-        if line.startswith("name = "):
-            name = line.split("=", 1)[1].strip().strip('"')
-        elif line.startswith("version = ") and name:
-            version = line.split("=", 1)[1].strip().strip('"')
-            if name != "hellobluegk-cad":
-                packages.append(f"{name}=={version}")
-            name = None
+        if line.startswith("[[package]]"):
+            flush()
+            current = {}
+        elif line.startswith("name = ") and "name" not in current:
+            current["name"] = line.split("=", 1)[1].strip().strip('"')
+        elif line.startswith("version = ") and "version" not in current:
+            current["version"] = line.split("=", 1)[1].strip().strip('"')
+        elif line.startswith("source = ") and "source" not in current:
+            current["source"] = line
+    flush()
     if not packages:
         raise RuntimeError(f"uv.lock at {lock_path} contained no auditable packages")
     handle = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8")
