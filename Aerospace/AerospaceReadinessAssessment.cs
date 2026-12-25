@@ -140,7 +140,10 @@ namespace HB_NLP_Research_Lab.Aerospace
                 ValidationTesting = evidence.Attested("Technical.ValidationTesting"),
                 QualificationTesting = evidence.Attested("Technical.QualificationTesting"),
                 FlightHeritage = CountFromEvidence(evidence.Measured("Technical.FlightHeritage")),
-                PerformanceMetrics = GetPerformanceMetricsForMissionLevel(missionLevel),
+                // Accuracy and Speed used to be copied from the mission level. Nothing
+                // measured them, and the category score does not read this dictionary.
+                // Empty means unmeasured.
+                PerformanceMetrics = new Dictionary<string, double>(),
                 InnovationLevel = evidence.Measured("Technical.InnovationLevel"),
                 ComputationalCapability = evidence.Measured("Technical.ComputationalCapability"),
                 MemoryCapacity = evidence.Measured("Technical.MemoryCapacity"),
@@ -249,7 +252,10 @@ namespace HB_NLP_Research_Lab.Aerospace
                 ChangeManagement = evidence.Attested("Operational.ChangeManagement"),
                 PerformanceMonitoring = evidence.Attested("Operational.PerformanceMonitoring"),
                 ContinuousImprovement = evidence.Attested("Operational.ContinuousImprovement"),
-                OperationalMetrics = GetOperationalMetricsForMissionLevel(missionLevel),
+                // Uptime and Response used to be copied from the mission level. Nothing
+                // measured them, and the category score does not read this dictionary.
+                // Empty means unmeasured.
+                OperationalMetrics = new Dictionary<string, double>(),
                 Availability = evidence.Measured("Operational.Availability"),
                 Maintainability = evidence.Measured("Operational.Maintainability"),
                 Supportability = evidence.Measured("Operational.Supportability"),
@@ -363,7 +369,11 @@ namespace HB_NLP_Research_Lab.Aerospace
                 CostBenefitAnalysis = evidence.Attested("Financial.CostBenefitAnalysis"),
                 FinancialStability = evidence.Attested("Financial.FinancialStability"),
                 FundingSources = evidence.Attested("Financial.FundingSources"),
-                FinancialMetrics = GetFinancialMetricsForMissionLevel(missionLevel),
+                // ROI and Efficiency used to be copied from the mission level. Nothing
+                // measured them, and the category score does not read this dictionary.
+                // ReturnOnInvestment and CostEfficiency stay evidence-backed.
+                // Empty means unmeasured.
+                FinancialMetrics = new Dictionary<string, double>(),
                 ReturnOnInvestment = evidence.Measured("Financial.ReturnOnInvestment"),
                 CostEfficiency = evidence.Measured("Financial.CostEfficiency"),
                 BudgetPerformance = evidence.Measured("Financial.BudgetPerformance")
@@ -679,46 +689,6 @@ namespace HB_NLP_Research_Lab.Aerospace
                 recommendations.Add("Optimize return on investment through cost efficiency improvements");
             
             return recommendations;
-        }
-
-        // Helper methods for metrics
-        private Dictionary<string, double> GetPerformanceMetricsForMissionLevel(MissionLevel level)
-        {
-            return level switch
-            {
-                MissionLevel.Research => new Dictionary<string, double> { ["Accuracy"] = 0.90, ["Speed"] = 0.85 },
-                MissionLevel.Prototype => new Dictionary<string, double> { ["Accuracy"] = 0.95, ["Speed"] = 0.90 },
-                MissionLevel.Qualification => new Dictionary<string, double> { ["Accuracy"] = 0.98, ["Speed"] = 0.95 },
-                MissionLevel.Operational => new Dictionary<string, double> { ["Accuracy"] = 0.99, ["Speed"] = 0.98 },
-                MissionLevel.Critical => new Dictionary<string, double> { ["Accuracy"] = 0.999, ["Speed"] = 0.999 },
-                _ => new Dictionary<string, double> { ["Accuracy"] = 0.95, ["Speed"] = 0.90 }
-            };
-        }
-
-        private Dictionary<string, double> GetOperationalMetricsForMissionLevel(MissionLevel level)
-        {
-            return level switch
-            {
-                MissionLevel.Research => new Dictionary<string, double> { ["Uptime"] = 0.90, ["Response"] = 0.85 },
-                MissionLevel.Prototype => new Dictionary<string, double> { ["Uptime"] = 0.95, ["Response"] = 0.90 },
-                MissionLevel.Qualification => new Dictionary<string, double> { ["Uptime"] = 0.98, ["Response"] = 0.95 },
-                MissionLevel.Operational => new Dictionary<string, double> { ["Uptime"] = 0.99, ["Response"] = 0.98 },
-                MissionLevel.Critical => new Dictionary<string, double> { ["Uptime"] = 0.999, ["Response"] = 0.999 },
-                _ => new Dictionary<string, double> { ["Uptime"] = 0.95, ["Response"] = 0.90 }
-            };
-        }
-
-        private Dictionary<string, double> GetFinancialMetricsForMissionLevel(MissionLevel level)
-        {
-            return level switch
-            {
-                MissionLevel.Research => new Dictionary<string, double> { ["ROI"] = 0.15, ["Efficiency"] = 0.85 },
-                MissionLevel.Prototype => new Dictionary<string, double> { ["ROI"] = 0.20, ["Efficiency"] = 0.90 },
-                MissionLevel.Qualification => new Dictionary<string, double> { ["ROI"] = 0.25, ["Efficiency"] = 0.95 },
-                MissionLevel.Operational => new Dictionary<string, double> { ["ROI"] = 0.30, ["Efficiency"] = 0.98 },
-                MissionLevel.Critical => new Dictionary<string, double> { ["ROI"] = 0.35, ["Efficiency"] = 0.99 },
-                _ => new Dictionary<string, double> { ["ROI"] = 0.20, ["Efficiency"] = 0.90 }
-            };
         }
 
         /// <summary>
