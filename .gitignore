@@ -142,6 +142,7 @@ __pycache__/
 .Python
 env/
 venv/
+.venv/
 ENV/
 env.bak/
 venv.bak/
@@ -152,6 +153,12 @@ htmlcov/
 dist/
 build/
 *.egg
+
+## Optional CAD sidecar output ##
+Cad/output/
+*.step
+*.stp
+*.stl
 
 ## Logs ##
 *.log

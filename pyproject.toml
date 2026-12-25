@@ -1,0 +1,23 @@
+[project]
+name = "hellobluegk-cad"
+version = "0.1.0"
+description = "Optional CadQuery geometry tools for HelloblueGK. Not a performance solver."
+readme = "Cad/README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+cad = ["cadquery==2.8.0"]
+
+[project.scripts]
+hellobluegk-cad = "hellobluegk_cad.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["Cad/src"]
+
+[tool.uv]
+package = true

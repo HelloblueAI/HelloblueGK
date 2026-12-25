@@ -53,6 +53,7 @@ flowchart TB
 | **HelloblueGK.WebAPI** | `WebAPI/` | ASP.NET Core host, controllers, persistence, auth |
 | **HelloblueGK.Tests** | `Tests/` | xUnit tests (unit, integration, security) |
 | **PlasticityDemo** | `PlasticityDemo/` | Standalone console demo (optional Plasticity integration) |
+| **hellobluegk-cad** | `Cad/` | Optional CadQuery sidecar for calibration geometry only |
 
 Open **`HelloblueGK.sln`** in your IDE to work across all projects.
 
