@@ -47,6 +47,7 @@ public class HelloblueGKEngineTests : IDisposable
         result.ConvergenceRate.Should().BeGreaterThan(0);
         result.ValidationReport.OverallAccuracy.Should().Be(RealTimeValidationEngine.UnprovenValidationAccuracy);
         result.ValidationReport.OverallAccuracy.Should().BeLessThan(95.0);
+        result.ValidationReport.ValidationSource.Should().Be(RealTimeValidationEngine.UnprovenValidationSource);
     }
 
     [Fact]

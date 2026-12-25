@@ -127,8 +127,53 @@ namespace HB_NLP_Research_Lab.Core
             await Task.Delay(1);
             lock (_cacheLock)
             {
-                return _validationCache.ContainsKey(engineModel);
+                // A cached unproven run is not a validated engine. The cache only
+                // records that the placeholder collectors ran.
+                return _validationCache.TryGetValue(engineModel, out var result)
+                    && IsMeasuredValidation(result);
             }
+        }
+
+        /// <summary>
+        /// A cached result counts as validated only when its source is a Trusted:
+        /// label and its accuracy clears the summary gate. The unproven accuracy
+        /// of 50 does not.
+        /// </summary>
+        internal static bool IsMeasuredValidation(ValidationResult result)
+        {
+            return result.DataSource.StartsWith(TrustedValidationSourcePrefix, StringComparison.Ordinal)
+                && double.IsFinite(result.Accuracy)
+                && result.Accuracy > 90.0;
+        }
+
+        /// <summary>
+        /// Publish a source name only when every positive-accuracy contributor shares
+        /// one Trusted: label. Any other combination, including placeholder collector
+        /// names, is unproven.
+        /// </summary>
+        internal static string SelectValidationSource(IReadOnlyList<ValidationResult> results)
+        {
+            if (results.Count == 0)
+            {
+                return UnprovenValidationSource;
+            }
+
+            var source = results[0].DataSource;
+            if (string.IsNullOrWhiteSpace(source)
+                || !source.StartsWith(TrustedValidationSourcePrefix, StringComparison.Ordinal))
+            {
+                return UnprovenValidationSource;
+            }
+
+            for (var index = 1; index < results.Count; index++)
+            {
+                if (!string.Equals(results[index].DataSource, source, StringComparison.Ordinal))
+                {
+                    return UnprovenValidationSource;
+                }
+            }
+
+            return source;
         }
 
         private async Task<ValidationResult> GetOrRunValidationAsync(string engineModel)
@@ -246,7 +291,7 @@ namespace HB_NLP_Research_Lab.Core
                     {
                         ValidationType = "Flight Data",
                         Accuracy = accuracy,
-                        DataSource = "Real-Time Flight Telemetry",
+                        DataSource = UnprovenValidationSource,
                         ValidationDate = DateTime.UtcNow,
                         ConfidenceLevel = UnprovenValidationConfidence
                     };
@@ -296,7 +341,7 @@ namespace HB_NLP_Research_Lab.Core
                     {
                         ValidationType = "Test Stand",
                         Accuracy = accuracy,
-                        DataSource = "Real-Time Test Stand Telemetry",
+                        DataSource = UnprovenValidationSource,
                         ValidationDate = DateTime.UtcNow,
                         ConfidenceLevel = UnprovenValidationConfidence
                     };
@@ -346,7 +391,7 @@ namespace HB_NLP_Research_Lab.Core
                     {
                         ValidationType = "Industry Standards",
                         Accuracy = accuracy,
-                        DataSource = "Industry Database",
+                        DataSource = UnprovenValidationSource,
                         ValidationDate = DateTime.UtcNow,
                         ConfidenceLevel = UnprovenValidationConfidence
                     };
@@ -396,7 +441,7 @@ namespace HB_NLP_Research_Lab.Core
                     {
                         ValidationType = "Simulation",
                         Accuracy = accuracy,
-                        DataSource = "Internal Simulation Database",
+                        DataSource = UnprovenValidationSource,
                         ValidationDate = DateTime.UtcNow,
                         ConfidenceLevel = UnprovenValidationConfidence
                     };
@@ -434,6 +479,17 @@ namespace HB_NLP_Research_Lab.Core
         /// simulation cannot forge ValidationReport.OverallAccuracy above certification floors.
         /// </summary>
         public const double UnprovenValidationAccuracy = 50.0;
+
+        /// <summary>
+        /// Source label when no trusted flight or test binding exists.
+        /// Launch and simulation results persist this string.
+        /// </summary>
+        public const string UnprovenValidationSource = "Unproven";
+
+        /// <summary>
+        /// Only a source that starts with this prefix is measured validation evidence.
+        /// </summary>
+        public const string TrustedValidationSourcePrefix = "Trusted:";
 
         private double CalculateAccuracyAgainstFlightData(FlightData flightData)
         {
@@ -671,7 +727,7 @@ namespace HB_NLP_Research_Lab.Core
                 {
                     ValidationType = "Aggregated",
                     Accuracy = 0,
-                    DataSource = "Multiple Sources",
+                    DataSource = RealTimeValidationEngine.UnprovenValidationSource,
                     ValidationDate = DateTime.UtcNow,
                     ConfidenceLevel = 0
                 };
@@ -684,7 +740,7 @@ namespace HB_NLP_Research_Lab.Core
             {
                 ValidationType = "Aggregated",
                 Accuracy = averageAccuracy,
-                DataSource = "Multiple Sources",
+                DataSource = RealTimeValidationEngine.SelectValidationSource(validResults),
                 ValidationDate = DateTime.UtcNow,
                 ConfidenceLevel = averageConfidence
             };
