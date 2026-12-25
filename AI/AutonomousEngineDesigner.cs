@@ -214,7 +214,7 @@ namespace HB_NLP_Research_Lab.AI
                 TestScenarios = testScenarios,
                 TestResults = testResults,
                 Analysis = analysis,
-                TestCoverage = CalculateTestCoverage(testScenarios),
+                TestCoverage = TestCoverage(testScenarios),
                 TestAccuracy = CalculateTestAccuracy(testResults)
             };
         }
@@ -299,7 +299,7 @@ namespace HB_NLP_Research_Lab.AI
                 PassRate = PassRate(passedTests, totalTests),
                 AveragePerformance = AverageReportedMetric(results, "Efficiency"),
                 ReliabilityScore = AverageReportedMetric(results, "Reliability"),
-                TestCoverage = CalculateTestCoverage(results.Select(r => r.Scenario).ToList())
+                TestCoverage = TestCoverage(results.Select(r => r.Scenario).ToList())
             };
         }
 
@@ -353,9 +353,14 @@ namespace HB_NLP_Research_Lab.AI
             return predictions.Average(p => p.PredictionAccuracy);
         }
 
-        private double CalculateTestCoverage(List<TestScenario> scenarios)
+        /// <summary>
+        /// Coverage of the scenarios that were named. A scenario count is not a
+        /// measurement of which code those scenarios exercise. 0 means unmeasured.
+        /// </summary>
+        internal static double TestCoverage(IReadOnlyCollection<TestScenario>? scenarios)
         {
-            return scenarios.Count / 100.0; // Normalized coverage
+            _ = scenarios;
+            return 0;
         }
 
         private double CalculateTestAccuracy(List<TestResult> results)
