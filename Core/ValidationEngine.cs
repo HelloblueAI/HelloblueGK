@@ -17,8 +17,8 @@ namespace HB_NLP_Research_Lab.Core
     }
 
     /// <summary>
-    /// Advanced validation engine for aerospace engine models
-    /// Provides comprehensive validation against real-world test data
+    /// Compares a simulation with a test sample the caller registered.
+    /// With no registered sample, accuracy stays unmeasured.
     /// </summary>
     public class ValidationEngine : IValidationEngine
     {
@@ -30,6 +30,7 @@ namespace HB_NLP_Research_Lab.Core
         private const double MeasuredAccuracyGate = 0.99;
 
         private readonly object _historyLock = new();
+        private readonly object _testDataLock = new();
         private readonly Dictionary<string, TestData> _testDataDatabase;
         private readonly List<ValidationResult> _validationResults;
         private readonly List<ValidationResult> _validationHistory;
@@ -70,16 +71,36 @@ namespace HB_NLP_Research_Lab.Core
             StructuralData = new StructuralData();
         }
 
+        /// <summary>
+        /// Stores a caller-supplied test sample. This does not invent measurements.
+        /// </summary>
+        internal void RegisterTestData(string engineModel, TestData testData)
+        {
+            if (string.IsNullOrWhiteSpace(engineModel))
+            {
+                throw new ArgumentException("An engine model name is required.", nameof(engineModel));
+            }
+
+            ArgumentNullException.ThrowIfNull(testData);
+
+            lock (_testDataLock)
+            {
+                _testDataDatabase[engineModel] = testData;
+            }
+        }
+
         public ValidationReport ValidateEngineModel(string engineModel, SimulationResults simulationResults)
         {
-            Console.WriteLine($"[Validation] Validating {engineModel} against real-world test data...");
-            
-            // Use TryGetValue instead of ContainsKey + indexer for efficiency
-            if (!_testDataDatabase.TryGetValue(engineModel, out var testData))
+            var testData = FindRegisteredTestData(engineModel);
+            if (testData == null)
             {
-                Console.WriteLine($"[Validation] No real-world test data available for {engineModel}, creating synthetic validation...");
-                testData = CreateSyntheticTestData(engineModel, simulationResults);
+                Console.WriteLine($"[Validation] No registered test data for {engineModel}. Accuracy stays unmeasured.");
+                return CreateUnmeasuredReport(engineModel, simulationResults);
             }
+
+            ArgumentNullException.ThrowIfNull(simulationResults);
+
+            Console.WriteLine($"[Validation] Validating {engineModel} against registered test data...");
 
             var metrics = new ValidationMetrics();
 
@@ -240,32 +261,49 @@ namespace HB_NLP_Research_Lab.Core
             }
         }
 
-        private TestData CreateSyntheticTestData(string engineModel, SimulationResults simulationResults)
+        private TestData? FindRegisteredTestData(string? engineModel)
         {
-            // Create synthetic test data based on simulation results with realistic variations
-            var random = new Random(engineModel.GetHashCode()); // Deterministic for same engine
-            
-            return new TestData
+            if (string.IsNullOrWhiteSpace(engineModel))
             {
-                EngineModel = engineModel,
-                Thrust = simulationResults.Thrust * (0.95 + random.NextDouble() * 0.1), // ±5% variation
-                SpecificImpulse = simulationResults.SpecificImpulse * (0.97 + random.NextDouble() * 0.06), // ±3% variation
-                ChamberPressure = simulationResults.ChamberPressure * (0.96 + random.NextDouble() * 0.08), // ±4% variation
-                ThermalData = new ThermalData
+                return null;
+            }
+
+            lock (_testDataLock)
+            {
+                return _testDataDatabase.TryGetValue(engineModel, out var testData) ? testData : null;
+            }
+        }
+
+        private ValidationReport CreateUnmeasuredReport(string? engineModel, SimulationResults? simulationResults)
+        {
+            var metrics = new ValidationMetrics();
+            RecordValidationResult(new ValidationResult
+            {
+                EngineId = engineModel ?? string.Empty,
+                TestResults = new Dictionary<string, double>
                 {
-                    MaxTemperature = simulationResults.ThermalData.MaxTemperature * (0.98 + random.NextDouble() * 0.04),
-                    HeatTransferCoefficient = simulationResults.ThermalData.HeatTransferCoefficient * (0.95 + random.NextDouble() * 0.1),
-                    CoolingSystemEfficiency = simulationResults.ThermalData.CoolingSystemEfficiency * (0.97 + random.NextDouble() * 0.06)
-                },
-                StructuralData = new StructuralData
+                    ["Thrust"] = 0.0,
+                    ["ISP"] = 0.0,
+                    ["ChamberPressure"] = 0.0,
+                    ["Thermal"] = 0.0,
+                    ["Structural"] = 0.0,
+                    ["Overall"] = 0.0
+                }
+            });
+
+            return new ValidationReport
+            {
+                EngineModel = engineModel ?? string.Empty,
+                TestData = new TestData
                 {
-                    MaxStress = simulationResults.StructuralData.MaxStress * (0.96 + random.NextDouble() * 0.08),
-                    MaxDisplacement = simulationResults.StructuralData.MaxDisplacement * (0.95 + random.NextDouble() * 0.1),
-                    SafetyFactor = simulationResults.StructuralData.SafetyFactor * (0.98 + random.NextDouble() * 0.04)
+                    EngineModel = engineModel ?? string.Empty
                 },
-                TestSource = "Synthetic Validation Data",
-                TestDate = DateTime.UtcNow,
-                TestFacility = "AI-Generated Engine Validation System"
+                SimulationResults = simulationResults ?? new SimulationResults(),
+                ValidationMetrics = metrics,
+                IsValidated = false,
+                ValidationTimestamp = DateTime.UtcNow,
+                ValidationScore = 0.0,
+                OverallAccuracy = 0.0
             };
         }
 

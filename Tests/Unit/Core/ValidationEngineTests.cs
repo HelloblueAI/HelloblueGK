@@ -100,43 +100,129 @@ public class ValidationEngineTests
     }
 
     [Fact]
-    public void ValidateEngineModel_ShouldReturnValidationReport()
+    public async Task ValidateEngineModel_WithoutRegisteredSample_StaysUnmeasured()
     {
-        // Arrange
-        var engineModel = "TestEngine";
         var simulationResults = new SimulationResults
         {
             Thrust = 1500000,
             SpecificImpulse = 380,
-            ChamberPressure = 250
+            ChamberPressure = 250,
+            ThermalData = new ThermalData
+            {
+                MaxTemperature = 2800,
+                HeatTransferCoefficient = 5000,
+                CoolingSystemEfficiency = 0.85
+            },
+            StructuralData = new StructuralData
+            {
+                MaxStress = 350e6,
+                MaxDisplacement = 0.005,
+                SafetyFactor = 1.4
+            }
         };
 
-        // Act
-        var report = _validationEngine.ValidateEngineModel(engineModel, simulationResults);
+        var report = _validationEngine.ValidateEngineModel("TestEngine", simulationResults);
 
-        // Assert
-        report.Should().NotBeNull();
-        report.OverallAccuracy.Should().BeGreaterThanOrEqualTo(0).And.BeLessThanOrEqualTo(100);
+        AssertUnmeasured(report);
+        report.TestData.Thrust.Should().Be(0);
+        report.TestData.SpecificImpulse.Should().Be(0);
+        report.TestData.ChamberPressure.Should().Be(0);
+        report.TestData.TestSource.Should().BeEmpty();
+        report.TestData.TestFacility.Should().BeEmpty();
+        report.SimulationResults.Thrust.Should().Be(1500000);
+
+        var summary = await _validationEngine.GenerateValidationSummaryAsync();
+        summary.AverageAccuracy.Should().Be(0);
+        summary.HighestAccuracy.Should().Be(0);
+        summary.LowestAccuracy.Should().Be(0);
+        summary.IsValid.Should().BeFalse();
+        summary.ValidationScore.Should().Be(0);
+        (await _validationEngine.IsEngineValidatedAsync("TestEngine")).Should().BeFalse();
     }
 
     [Fact]
-    public void ValidateEngineModel_WithZeroTelemetry_ShouldReturnFiniteAccuracyMetrics()
+    public void ValidateEngineModel_WithZeroTelemetry_StaysUnmeasured()
     {
-        // Arrange
-        var simulationResults = new SimulationResults();
+        var report = _validationEngine.ValidateEngineModel("ZeroTelemetryEngine", new SimulationResults());
 
-        // Act
-        var report = _validationEngine.ValidateEngineModel("ZeroTelemetryEngine", simulationResults);
+        AssertUnmeasured(report);
+    }
 
-        // Assert
-        report.ValidationMetrics.ThrustAccuracy.Should().BeInRange(0.0, 1.0);
-        report.ValidationMetrics.ISPAccuracy.Should().BeInRange(0.0, 1.0);
-        report.ValidationMetrics.ChamberPressureAccuracy.Should().BeInRange(0.0, 1.0);
-        report.ValidationMetrics.ThermalAccuracy.Should().BeInRange(0.0, 1.0);
-        report.ValidationMetrics.StructuralAccuracy.Should().BeInRange(0.0, 1.0);
-        report.ValidationMetrics.OverallAccuracy.Should().BeInRange(0.0, 1.0);
-        double.IsNaN(report.ValidationMetrics.OverallAccuracy).Should().BeFalse();
-        double.IsInfinity(report.ValidationMetrics.OverallAccuracy).Should().BeFalse();
+    [Fact]
+    public void ValidateEngineModel_NamedLikeACatalogEngine_DoesNotUseInventedFacilityData()
+    {
+        var simulationResults = new SimulationResults
+        {
+            Thrust = 2200000,
+            SpecificImpulse = 350,
+            ChamberPressure = 300e6
+        };
+
+        var report = _validationEngine.ValidateEngineModel("Raptor", simulationResults);
+
+        AssertUnmeasured(report);
+        report.TestData.TestSource.Should().BeEmpty();
+        report.TestData.TestFacility.Should().BeEmpty();
+        report.TestData.Thrust.Should().Be(0);
+    }
+
+    [Fact]
+    public void ValidateEngineModel_RegisteredSample_KeepsRelativeComparison()
+    {
+        var engine = new ValidationEngine();
+        var sample = MeasuredSample();
+        engine.RegisterTestData("MeasuredEngine", sample);
+
+        var matching = engine.ValidateEngineModel("MeasuredEngine", SimulationMatching(sample));
+
+        matching.TestData.Should().BeSameAs(sample);
+        matching.IsValidated.Should().BeTrue();
+        matching.OverallAccuracy.Should().Be(1);
+        matching.ValidationScore.Should().Be(1);
+        matching.ValidationMetrics.ThrustAccuracy.Should().Be(1);
+        matching.ValidationMetrics.ISPAccuracy.Should().Be(1);
+        matching.ValidationMetrics.ChamberPressureAccuracy.Should().Be(1);
+        matching.ValidationMetrics.ThermalAccuracy.Should().Be(1);
+        matching.ValidationMetrics.StructuralAccuracy.Should().Be(1);
+        matching.ValidationMetrics.OverallAccuracy.Should().Be(1);
+
+        var mismatchedSimulation = SimulationMatching(sample);
+        mismatchedSimulation.Thrust = sample.Thrust / 2.0;
+        var mismatched = engine.ValidateEngineModel("MeasuredEngine", mismatchedSimulation);
+
+        mismatched.IsValidated.Should().BeFalse();
+        mismatched.ValidationMetrics.ThrustAccuracy.Should().Be(0.5);
+        mismatched.OverallAccuracy.Should().BeApproximately(0.9, 1e-12);
+        mismatched.ValidationScore.Should().BeApproximately(0.9, 1e-12);
+
+        var otherName = engine.ValidateEngineModel("UnregisteredEngine", SimulationMatching(sample));
+        AssertUnmeasured(otherName);
+    }
+
+    [Fact]
+    public void ValidateEngineModel_RegisteredZeroSample_KeepsRelativeComparison()
+    {
+        var engine = new ValidationEngine();
+        var sample = new TestData { EngineModel = "ZeroSample" };
+        engine.RegisterTestData("ZeroSample", sample);
+
+        var report = engine.ValidateEngineModel("ZeroSample", new SimulationResults());
+
+        report.TestData.Should().BeSameAs(sample);
+        report.IsValidated.Should().BeTrue();
+        report.OverallAccuracy.Should().Be(1);
+    }
+
+    [Fact]
+    public void RegisterTestData_RejectsBlankNameAndNullSample()
+    {
+        var engine = new ValidationEngine();
+
+        var blank = () => engine.RegisterTestData("  ", new TestData());
+        blank.Should().Throw<ArgumentException>();
+
+        var missing = () => engine.RegisterTestData("MeasuredEngine", null!);
+        missing.Should().Throw<ArgumentNullException>();
     }
 
     [Fact]
@@ -286,6 +372,67 @@ public class ValidationEngineTests
             BindingFlags.Instance | BindingFlags.NonPublic);
         var results = (List<ValidationResult>)field!.GetValue(engine)!;
         results.Add(result);
+    }
+
+    private static void AssertUnmeasured(ValidationReport report)
+    {
+        report.Should().NotBeNull();
+        report.IsValidated.Should().BeFalse();
+        report.OverallAccuracy.Should().Be(0);
+        report.ValidationScore.Should().Be(0);
+        report.ValidationMetrics.ThrustAccuracy.Should().Be(0);
+        report.ValidationMetrics.ISPAccuracy.Should().Be(0);
+        report.ValidationMetrics.ChamberPressureAccuracy.Should().Be(0);
+        report.ValidationMetrics.ThermalAccuracy.Should().Be(0);
+        report.ValidationMetrics.StructuralAccuracy.Should().Be(0);
+        report.ValidationMetrics.OverallAccuracy.Should().Be(0);
+    }
+
+    private static TestData MeasuredSample()
+    {
+        return new TestData
+        {
+            EngineModel = "MeasuredEngine",
+            Thrust = 2000,
+            SpecificImpulse = 300,
+            ChamberPressure = 100,
+            ThermalData = new ThermalData
+            {
+                MaxTemperature = 1800,
+                HeatTransferCoefficient = 4000,
+                CoolingSystemEfficiency = 0.5
+            },
+            StructuralData = new StructuralData
+            {
+                MaxStress = 1_000_000,
+                MaxDisplacement = 0.01,
+                SafetyFactor = 1.2
+            },
+            TestSource = "Stand measurement",
+            TestFacility = "Fixture stand"
+        };
+    }
+
+    private static SimulationResults SimulationMatching(TestData sample)
+    {
+        return new SimulationResults
+        {
+            Thrust = sample.Thrust,
+            SpecificImpulse = sample.SpecificImpulse,
+            ChamberPressure = sample.ChamberPressure,
+            ThermalData = new ThermalData
+            {
+                MaxTemperature = sample.ThermalData.MaxTemperature,
+                HeatTransferCoefficient = sample.ThermalData.HeatTransferCoefficient,
+                CoolingSystemEfficiency = sample.ThermalData.CoolingSystemEfficiency
+            },
+            StructuralData = new StructuralData
+            {
+                MaxStress = sample.StructuralData.MaxStress,
+                MaxDisplacement = sample.StructuralData.MaxDisplacement,
+                SafetyFactor = sample.StructuralData.SafetyFactor
+            }
+        };
     }
 }
 

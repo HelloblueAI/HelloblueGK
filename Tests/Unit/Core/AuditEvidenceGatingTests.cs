@@ -35,7 +35,35 @@ public class AuditEvidenceGatingTests
         var report = await new SecurityAuditSystem().PerformSecurityAuditAsync();
 
         report.Controls.Should().NotContain(c => c.Status == "Evidence accepted");
-        report.Vulnerabilities.Should().NotBeEmpty();
+        report.Vulnerabilities.Should().HaveCount(8);
+        report.Vulnerabilities.Select(v => v.Type).Should().BeEquivalentTo(
+            "Cryptographic",
+            "Network",
+            "Application",
+            "Physical",
+            "Access Control",
+            "Data Protection",
+            "Incident Response",
+            "Compliance");
+        report.Vulnerabilities.Should().OnlyContain(
+            v => v.RemediationRequired && v.CVE == string.Empty,
+            "an unmet control is a finding, not a CVE identifier");
+    }
+
+    [Fact]
+    public async Task SecurityReadiness_WithNoEvidence_PublishesFindingsWithoutACveIdentifier()
+    {
+        var report = await new AerospaceReadinessAssessment()
+            .PerformComprehensiveAssessmentAsync(MissionLevel.Critical);
+
+        var security = report.ReadinessCategories.Should()
+            .ContainSingle(c => c.Category == ReadinessCategory.Security)
+            .Subject;
+        var published = security.Details.Should().BeOfType<SecurityAuditReport>().Subject;
+
+        published.Vulnerabilities.Should().HaveCount(8);
+        published.Vulnerabilities.Should().OnlyContain(v => v.RemediationRequired && v.CVE == string.Empty);
+        security.Recommendations.Should().NotContain(r => r.Contains("CVE-", StringComparison.Ordinal));
     }
 
     [Fact]
