@@ -31,6 +31,32 @@ class CalibrationCubeTests(unittest.TestCase):
             self.assertAlmostEqual(result["reimported"]["volume_mm3"], 125000.0, delta=1.0)
             self.assertEqual(result["edge_m"], 0.05)
 
+
+    def test_default_cube_keeps_the_fifty_millimetre_labels(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_calibration_cube(output_dir=tmp, edge_mm=50.0)
+            self.assertEqual(Path(result["step_path"]).name, "calibration_cube_50mm.step")
+            self.assertEqual(Path(result["stl_path"]).name, "calibration_cube_50mm.stl")
+            self.assertIn("50 mm", result["message"])
+
+    def test_non_default_edge_labels_files_and_message_with_that_edge(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_calibration_cube(output_dir=tmp, edge_mm=25.0)
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["edge_mm"], 25.0)
+            self.assertEqual(Path(result["step_path"]).name, "calibration_cube_25mm.step")
+            self.assertEqual(Path(result["stl_path"]).name, "calibration_cube_25mm.stl")
+            self.assertIn("25 mm", result["message"])
+            self.assertNotIn("50 mm", result["message"])
+            self.assertFalse((Path(tmp) / "calibration_cube_50mm.step").exists())
+
+    def test_fractional_edge_keeps_its_decimal_label(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_calibration_cube(output_dir=tmp, edge_mm=12.5)
+            self.assertEqual(Path(result["step_path"]).name, "calibration_cube_12.5mm.step")
+            self.assertEqual(Path(result["stl_path"]).name, "calibration_cube_12.5mm.stl")
+            self.assertIn("12.5 mm", result["message"])
+
     def test_invalid_edge_reports_a_structured_error(self) -> None:
         result = run_calibration_cube_safe(output_dir=tempfile.gettempdir(), edge_mm=0.0)
         self.assertFalse(result["ok"])

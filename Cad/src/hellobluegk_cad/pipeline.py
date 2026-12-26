@@ -13,6 +13,13 @@ from .units import convert_length, convert_volume
 from .validate import assert_calibration_cube
 
 
+def _edge_label(edge_mm: float) -> str:
+    """Format an edge length for filenames and messages without a trailing .0."""
+    if float(edge_mm).is_integer():
+        return str(int(edge_mm))
+    return format(edge_mm, ".12g")
+
+
 def run_calibration_cube(
     output_dir: str | Path | None = None,
     edge_mm: float = CALIBRATION_CUBE_MM,
@@ -21,15 +28,16 @@ def run_calibration_cube(
     cube = make_calibration_cube(edge_mm)
     native = assert_calibration_cube(cube, edge_mm)
 
-    step_path = export_step(cube, directory / "calibration_cube_50mm.step")
-    stl_path = export_stl(cube, directory / "calibration_cube_50mm.stl")
+    label = _edge_label(edge_mm)
+    step_path = export_step(cube, directory / f"calibration_cube_{label}mm.step")
+    stl_path = export_stl(cube, directory / f"calibration_cube_{label}mm.stl")
     reimported = import_step(step_path)
     roundtrip = assert_calibration_cube(reimported, edge_mm)
 
     return {
         "ok": True,
         "code": "CALIBRATION_PASSED",
-        "message": "The 50 mm calibration cube exported, reimported, and matched the expected size and volume.",
+        "message": f"The {label} mm calibration cube exported, reimported, and matched the expected size and volume.",
         "units": "mm",
         "edge_mm": edge_mm,
         "edge_m": convert_length(edge_mm, "mm", "m"),
