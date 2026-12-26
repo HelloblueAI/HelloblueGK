@@ -5,7 +5,9 @@ optional local sidecar for neutral geometry checks. It does not compute thrust,
 specific impulse, or any other engine performance figure. The validated nozzle
 path is still [`Physics/IdealRocketNozzle.cs`](../../Physics/IdealRocketNozzle.cs).
 
-Phase 1 uses a 50 mm calibration cube. It does not export the concept engine.
+Phase 1 uses a 50 mm calibration cube. Phase 2 adds STL mesh geometry/topology
+validation and optional headless FreeCAD CLI interoperability. Neither phase
+exports the concept engine.
 
 ## What this is not
 
@@ -66,12 +68,16 @@ Do not put a personal absolute path into source files.
 | Command | Purpose |
 |---------|---------|
 | `python -m hellobluegk_cad detect` | Report whether CadQuery and OCP import |
-| `python -m hellobluegk_cad calibrate --output DIR` | Build, export, reimport, and measure the 50 mm cube |
+| `python -m hellobluegk_cad calibrate --output DIR` | Build, export, reimport, and validate the 50 mm cube (STEP + STL mesh) |
+| `python -m hellobluegk_cad validate-mesh FILE.stl [--expected-bbox X Y Z] [--expected-volume V]` | Validate a binary or ASCII STL mesh for watertightness, manifoldness, normals, and tolerances |
+| `python -m hellobluegk_cad freecad-detect` | Report whether a headless FreeCAD CLI binary is available |
+| `python -m hellobluegk_cad freecad-convert IN OUT` | Convert between STEP (`.step`/`.stp`), STL (`.stl`), and FCStd (`.fcstd`) via headless FreeCAD CLI |
 | `python -m hellobluegk_cad convert --kind length --value 50 --source mm --target m` | Convert units |
 
 Successful calibration writes `calibration_cube_50mm.step` and
-`calibration_cube_50mm.stl` under the chosen output directory. Those files are
-generated artifacts and are gitignored.
+`calibration_cube_50mm.stl` under the chosen output directory and validates
+the exported STL mesh as watertight, manifold, and outward-oriented. Those
+files are generated artifacts and are gitignored.
 
 ## Tests
 
@@ -102,6 +108,10 @@ Blender 5.2.2 or newer is required to open the saved visualization. The
 ## FreeCAD connectivity
 
 FreeCAD is optional and is not required to build or test the .NET solution.
+Headless CLI interoperability (`freecad-detect` and `freecad-convert`) looks
+for `HELLOBLUEGK_FREECAD_CMD` or `freecadcmd` / `FreeCADCmd` / `freecad` on
+`PATH` and fails cleanly with `FREECAD_NOT_FOUND` when absent.
+
 When a FreeCAD MCP session is used:
 
 1. Keep the MCP server in restricted mode.
@@ -109,16 +119,12 @@ When a FreeCAD MCP session is used:
 3. Do not enable unrestricted Python execution.
 4. Do not change MCP security permissions from this repository.
 
-Phase 1 does not open, modify, or save FreeCAD documents. Restricted mode may
-refuse files outside configured project roots. That permission set is left as
-the operator configured it.
-
 ## Known limitations
 
-- CadQuery is optional. CI can pass without it; the cube pipeline then does not run.
+- CadQuery is optional for the .NET build; the dedicated `CAD Tests` GitHub Actions workflow installs `--extra cad` and fails if any CAD test is skipped.
+- FreeCAD CLI is optional; headless conversion requires a local FreeCAD installation and is verified with subprocess mocks when FreeCAD is absent.
 - The calibration cube is a unit and export check. It is not engine geometry.
-- STEP reimport tolerances are 0.05 mm on each bounding-box edge and 1 mm³ on volume.
-- STL export is checked as a non-empty file. STL is a mesh, not a solid reimport.
+- STEP reimport and STL mesh tolerances default to 0.05 mm on each bounding-box edge and 1 mm³ on volume.
 - `Docs/Designs/HB-NLP-REV-001/design_script.py` still calls Plasticity-style helpers that this sidecar does not provide.
 - Injector and turbopump sizes are undeclared on the concept engine, so a full engine solid is out of scope.
 - OpenFOAM is a separate optional adapter and is not part of this CAD sidecar.

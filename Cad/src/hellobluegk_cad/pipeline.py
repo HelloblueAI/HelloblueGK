@@ -8,6 +8,7 @@ from typing import Any
 from .errors import CadError
 from .export import export_step, export_stl, import_step
 from .geometry import CALIBRATION_CUBE_MM, make_calibration_cube
+from .mesh_validation import validate_stl_mesh
 from .paths import prepare_output_dir
 from .units import convert_length, convert_volume
 from .validate import assert_calibration_cube
@@ -34,6 +35,18 @@ def run_calibration_cube(
     reimported = import_step(step_path)
     roundtrip = assert_calibration_cube(reimported, edge_mm)
 
+    stl_mesh = validate_stl_mesh(
+        stl_path,
+        expected_bbox_mm=(edge_mm, edge_mm, edge_mm),
+        expected_volume_mm3=edge_mm ** 3,
+    )
+    if not stl_mesh.passed:
+        raise CadError(
+            "STL_MESH_VALIDATION_FAILED",
+            "Exported calibration cube STL failed mesh validation.",
+            {"stl_mesh": stl_mesh.to_dict()},
+        )
+
     return {
         "ok": True,
         "code": "CALIBRATION_PASSED",
@@ -45,6 +58,7 @@ def run_calibration_cube(
         "step_path": str(step_path),
         "stl_path": str(stl_path),
         "stl_bytes": stl_path.stat().st_size,
+        "stl_mesh": stl_mesh.to_dict(),
         "native": native,
         "reimported": roundtrip,
         "native_volume_m3": convert_volume(native["volume_mm3"], "mm3", "m3"),
