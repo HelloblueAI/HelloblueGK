@@ -7,7 +7,7 @@
 - **Source Path:** `Guardian/examples/cantilever_beam_phase5_ci.json`
 - **Original Claimed `ok`:** `True`
 - **Independent Numerical Verification:** `PASS`
-- **Findings Summary:** 4 passed, 0 failed, 8 missing, 2 human review item(s)
+- **Findings Summary:** 4 passed, 0 failed, 8 missing, 3 human review item(s)
 
 ## Evidence Classification (Simulated vs Physical Measurement)
 
@@ -65,6 +65,7 @@
 ## What Requires Human Review
 
 - **[`SIMULATION_NOT_PHYSICAL`]** (`evidence_classification`): Simulated numerical result (NOT a physical hardware measurement). Must not be presented as empirical test-stand or flight-hardware data.
+- **[`NO_REQUIRED_EVIDENCE_POLICY`]** (`policy`): No explicit required-evidence policy was supplied; Guardian audited only what the report declared and cannot prove omitted evidence was not required.
 - **[`ENGINEERING_DOMAIN_REVIEW`]** (`engineering_review`): Human engineering review is required to validate boundary conditions, material properties, mesh adequacy, and fitness for intended use.
 
 ## Documented Limitations

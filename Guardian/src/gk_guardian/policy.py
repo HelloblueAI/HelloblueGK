@@ -1,0 +1,687 @@
+"""Explicit, configurable, provider-neutral required-evidence policy for GK Guardian.
+
+A policy declares what evidence a verification target is expected to include
+(evidence types, provenance fields, benchmarks, artifact roles, artifact paths,
+and directory-coverage requirements). Guardian core never hardcodes solver- or
+provider-specific requirements; callers supply a policy JSON file or object.
+
+Any unrecognized requirement key, custom requirement entry, unknown provenance
+field, or unknown evidence type is never silently ignored and never marked
+passed: it is recorded as an unverified policy requirement that blocks a
+VERIFIED_REQUIRES_HUMAN_REVIEW verdict.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+import json
+from pathlib import Path
+from typing import Any
+
+from .models import (
+    EVIDENCE_HYBRID,
+    EVIDENCE_PHYSICAL,
+    EVIDENCE_SIMULATED,
+    STATUS_FAIL,
+    STATUS_PASS,
+    ArtifactAuditEntry,
+    EvidenceClassification,
+    Finding,
+    NormalizedEvidenceInput,
+    ProvenanceCheck,
+)
+
+KNOWN_POLICY_KEYS = frozenset(
+    {
+        "policy_version",
+        "name",
+        "description",
+        "required_evidence_types",
+        "required_provenance_fields",
+        "required_benchmarks",
+        "required_artifact_roles",
+        "required_artifact_paths",
+        "require_complete_directory_coverage",
+        "requirements",
+    }
+)
+
+KNOWN_EVIDENCE_TYPES = frozenset(
+    {
+        EVIDENCE_SIMULATED,
+        EVIDENCE_PHYSICAL,
+        EVIDENCE_HYBRID,
+    }
+)
+
+PROVENANCE_FIELD_ALIASES: dict[str, str] = {
+    "commit_sha": "git.commit_sha",
+    "git.commit_sha": "git.commit_sha",
+    "ci_run_url": "ci.run_url",
+    "ci.run_url": "ci.run_url",
+    "timestamp": "timestamp",
+    "generated_at_utc": "timestamp",
+    "host_environment": "environment.host",
+    "environment.host": "environment.host",
+    "solver_version": "environment.solver",
+    "environment.solver": "environment.solver",
+}
+
+
+@dataclass(frozen=True)
+class ArtifactRoleRequirement:
+    """One required artifact role, optionally scoped to a specific benchmark."""
+
+    role: str
+    benchmark: str | None = None
+
+
+@dataclass(frozen=True)
+class UnknownPolicyRequirement:
+    """A policy requirement that Guardian does not know how to verify."""
+
+    key: str
+    reason: str
+    raw_value: Any = None
+
+
+@dataclass(frozen=True)
+class EvidencePolicy:
+    """Provider-neutral required-evidence policy."""
+
+    policy_version: str | None = None
+    name: str | None = None
+    description: str | None = None
+    required_evidence_types: tuple[str, ...] = ()
+    required_provenance_fields: tuple[str, ...] = ()
+    required_benchmarks: tuple[str, ...] = ()
+    required_artifact_roles: tuple[ArtifactRoleRequirement, ...] = ()
+    required_artifact_paths: tuple[str, ...] = ()
+    require_complete_directory_coverage: bool = True
+    unknown_requirements: tuple[UnknownPolicyRequirement, ...] = field(default_factory=tuple)
+    parse_errors: tuple[str, ...] = field(default_factory=tuple)
+    source_path: str | None = None
+
+
+def _normalize_policy_rel_path(raw: str) -> str | None:
+    text = raw.strip().replace("\\", "/")
+    if not text or text.startswith("/"):
+        return None
+    parts = [part for part in text.split("/") if part not in ("", ".")]
+    if not parts or any(part == ".." for part in parts):
+        return None
+    return "/".join(parts)
+
+
+def _parse_optional_str(
+    data: Mapping[str, Any],
+    key: str,
+    errors: list[str],
+) -> str | None:
+    if key not in data or data[key] is None:
+        return None
+    val = data[key]
+    if isinstance(val, str) and val.strip():
+        return val.strip()
+    errors.append(f"Policy field '{key}' must be a non-empty string, got {type(val).__name__}.")
+    return None
+
+
+def _parse_string_list(
+    data: Mapping[str, Any],
+    key: str,
+    errors: list[str],
+) -> list[str]:
+    if key not in data or data[key] is None:
+        return []
+    raw = data[key]
+    if not isinstance(raw, list):
+        errors.append(f"Policy field '{key}' must be a list of strings, got {type(raw).__name__}.")
+        return []
+    out: list[str] = []
+    for idx, item in enumerate(raw):
+        if isinstance(item, str) and item.strip():
+            out.append(item.strip())
+        else:
+            errors.append(
+                f"Policy field '{key}[{idx}]' must be a non-empty string, got {item!r}."
+            )
+    return out
+
+
+def _parse_required_roles(
+    raw: Any,
+    errors: list[str],
+    unknown: list[UnknownPolicyRequirement],
+) -> list[ArtifactRoleRequirement]:
+    if raw is None:
+        return []
+    out: list[ArtifactRoleRequirement] = []
+    if isinstance(raw, list):
+        for idx, item in enumerate(raw):
+            if isinstance(item, str) and item.strip():
+                out.append(ArtifactRoleRequirement(role=item.strip()))
+            elif isinstance(item, Mapping):
+                role_val = item.get("role")
+                bench_val = item.get("benchmark")
+                extra_keys = sorted(set(item.keys()) - {"role", "benchmark"})
+                if extra_keys:
+                    unknown.append(
+                        UnknownPolicyRequirement(
+                            key=f"required_artifact_roles[{idx}]",
+                            reason=(
+                                "Unrecognized constraint keys on artifact role requirement: "
+                                + ", ".join(extra_keys)
+                            ),
+                            raw_value=dict(item),
+                        )
+                    )
+                if not isinstance(role_val, str) or not role_val.strip():
+                    errors.append(
+                        f"Policy field 'required_artifact_roles[{idx}].role' must be a non-empty string."
+                    )
+                    continue
+                if bench_val is not None and (not isinstance(bench_val, str) or not bench_val.strip()):
+                    errors.append(
+                        f"Policy field 'required_artifact_roles[{idx}].benchmark' must be a non-empty string."
+                    )
+                    continue
+                out.append(
+                    ArtifactRoleRequirement(
+                        role=role_val.strip(),
+                        benchmark=bench_val.strip() if isinstance(bench_val, str) else None,
+                    )
+                )
+            else:
+                errors.append(
+                    f"Policy field 'required_artifact_roles[{idx}]' must be a string or object, "
+                    f"got {type(item).__name__}."
+                )
+        return out
+
+    if isinstance(raw, Mapping):
+        for bench_key, roles_val in raw.items():
+            if not isinstance(bench_key, str) or not bench_key.strip():
+                errors.append("Policy field 'required_artifact_roles' mapping keys must be non-empty strings.")
+                continue
+            if not isinstance(roles_val, list):
+                errors.append(
+                    f"Policy field 'required_artifact_roles.{bench_key}' must be a list of role strings."
+                )
+                continue
+            for idx, role_item in enumerate(roles_val):
+                if isinstance(role_item, str) and role_item.strip():
+                    out.append(
+                        ArtifactRoleRequirement(
+                            role=role_item.strip(),
+                            benchmark=bench_key.strip(),
+                        )
+                    )
+                else:
+                    errors.append(
+                        f"Policy field 'required_artifact_roles.{bench_key}[{idx}]' must be a non-empty string."
+                    )
+        return out
+
+    errors.append(
+        "Policy field 'required_artifact_roles' must be a list or benchmark-to-roles mapping, "
+        f"got {type(raw).__name__}."
+    )
+    return out
+
+
+def _parse_custom_requirements(
+    raw: Any,
+    errors: list[str],
+    unknown: list[UnknownPolicyRequirement],
+) -> None:
+    if raw is None:
+        return
+    if not isinstance(raw, list):
+        errors.append(
+            f"Policy field 'requirements' must be a list of requirement objects, got {type(raw).__name__}."
+        )
+        return
+    for idx, item in enumerate(raw):
+        if isinstance(item, Mapping):
+            kind = item.get("kind") or item.get("type") or item.get("id") or f"requirements[{idx}]"
+            unknown.append(
+                UnknownPolicyRequirement(
+                    key=f"requirements[{idx}]({kind})",
+                    reason=(
+                        f"Custom/unknown policy requirement '{kind}' is not implemented by "
+                        "Guardian core and remains unverified."
+                    ),
+                    raw_value=dict(item),
+                )
+            )
+        elif isinstance(item, str) and item.strip():
+            unknown.append(
+                UnknownPolicyRequirement(
+                    key=f"requirements[{idx}]({item.strip()})",
+                    reason=(
+                        f"Custom/unknown policy requirement '{item.strip()}' is not implemented by "
+                        "Guardian core and remains unverified."
+                    ),
+                    raw_value=item.strip(),
+                )
+            )
+        else:
+            errors.append(
+                f"Policy field 'requirements[{idx}]' must be an object or non-empty string, "
+                f"got {type(item).__name__}."
+            )
+
+
+def parse_evidence_policy(
+    data: Any,
+    *,
+    source_path: str | None = None,
+) -> EvidencePolicy:
+    """Parse an in-memory JSON object into an EvidencePolicy without silently ignoring unknown keys."""
+    if not isinstance(data, Mapping):
+        return EvidencePolicy(
+            parse_errors=(
+                f"Expected policy JSON root to be an object, got {type(data).__name__}.",
+            ),
+            source_path=source_path,
+        )
+
+    errors: list[str] = []
+    unknown: list[UnknownPolicyRequirement] = []
+
+    for key in sorted(data.keys()):
+        if key not in KNOWN_POLICY_KEYS:
+            unknown.append(
+                UnknownPolicyRequirement(
+                    key=str(key),
+                    reason=(
+                        f"Unrecognized policy requirement key '{key}' is not supported by "
+                        "Guardian core and remains unverified."
+                    ),
+                    raw_value=data[key],
+                )
+            )
+
+    policy_version = _parse_optional_str(data, "policy_version", errors)
+    name = _parse_optional_str(data, "name", errors)
+    description = _parse_optional_str(data, "description", errors)
+
+    raw_evidence_types = _parse_string_list(data, "required_evidence_types", errors)
+    known_evidence_types: list[str] = []
+    for ev_type in raw_evidence_types:
+        lowered = ev_type.lower()
+        if lowered in KNOWN_EVIDENCE_TYPES:
+            known_evidence_types.append(lowered)
+        else:
+            unknown.append(
+                UnknownPolicyRequirement(
+                    key=f"required_evidence_types.{ev_type}",
+                    reason=(
+                        f"Unrecognized required evidence type '{ev_type}' cannot be verified "
+                        "by Guardian core and remains unverified."
+                    ),
+                    raw_value=ev_type,
+                )
+            )
+
+    raw_prov_fields = _parse_string_list(data, "required_provenance_fields", errors)
+    canonical_prov_fields: list[str] = []
+    for field_name in raw_prov_fields:
+        canonical = PROVENANCE_FIELD_ALIASES.get(field_name)
+        if canonical is not None:
+            if canonical not in canonical_prov_fields:
+                canonical_prov_fields.append(canonical)
+        else:
+            unknown.append(
+                UnknownPolicyRequirement(
+                    key=f"required_provenance_fields.{field_name}",
+                    reason=(
+                        f"Unrecognized provenance requirement '{field_name}' cannot be verified "
+                        "by Guardian core and remains unverified."
+                    ),
+                    raw_value=field_name,
+                )
+            )
+
+    required_benchmarks = _parse_string_list(data, "required_benchmarks", errors)
+    required_roles = _parse_required_roles(data.get("required_artifact_roles"), errors, unknown)
+
+    raw_paths = _parse_string_list(data, "required_artifact_paths", errors)
+    normalized_paths: list[str] = []
+    for rel_path in raw_paths:
+        norm = _normalize_policy_rel_path(rel_path)
+        if norm is None:
+            errors.append(
+                f"Policy field 'required_artifact_paths' contains unsafe or non-relative path '{rel_path}'."
+            )
+        else:
+            normalized_paths.append(norm)
+
+    dir_cov_raw = data.get("require_complete_directory_coverage", True)
+    if not isinstance(dir_cov_raw, bool):
+        errors.append(
+            "Policy field 'require_complete_directory_coverage' must be a boolean, "
+            f"got {type(dir_cov_raw).__name__}."
+        )
+        require_dir_cov = True
+    else:
+        require_dir_cov = dir_cov_raw
+
+    _parse_custom_requirements(data.get("requirements"), errors, unknown)
+
+    return EvidencePolicy(
+        policy_version=policy_version,
+        name=name,
+        description=description,
+        required_evidence_types=tuple(known_evidence_types),
+        required_provenance_fields=tuple(canonical_prov_fields),
+        required_benchmarks=tuple(required_benchmarks),
+        required_artifact_roles=tuple(required_roles),
+        required_artifact_paths=tuple(normalized_paths),
+        require_complete_directory_coverage=require_dir_cov,
+        unknown_requirements=tuple(unknown),
+        parse_errors=tuple(errors),
+        source_path=source_path,
+    )
+
+
+def load_evidence_policy(policy_path: str | Path) -> EvidencePolicy:
+    """Load and parse a required-evidence policy JSON file without mutating it."""
+    path = Path(policy_path)
+    source_str = str(policy_path)
+    if not path.is_file():
+        return EvidencePolicy(
+            parse_errors=(f"Policy file not found: {source_str}",),
+            source_path=source_str,
+        )
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return EvidencePolicy(
+            parse_errors=(f"Failed to parse policy JSON '{source_str}': {exc}",),
+            source_path=source_str,
+        )
+    return parse_evidence_policy(payload, source_path=source_str)
+
+
+def _evaluate_policy_evidence_types(
+    policy: EvidencePolicy,
+    evidence_cls: EvidenceClassification,
+    findings: list[Finding],
+) -> None:
+    if not policy.required_evidence_types:
+        return
+    allowed = ", ".join(policy.required_evidence_types)
+    if evidence_cls.classification in policy.required_evidence_types:
+        findings.append(
+            Finding(
+                code="POLICY_EVIDENCE_TYPE_SATISFIED",
+                category="passed",
+                subject="policy.evidence_type",
+                message=(
+                    f"Evidence classification '{evidence_cls.classification}' satisfies "
+                    f"policy required_evidence_types ({allowed})."
+                ),
+            )
+        )
+    elif evidence_cls.classification == "unknown":
+        findings.append(
+            Finding(
+                code="MISSING_REQUIRED_EVIDENCE_TYPE",
+                category="missing",
+                subject="policy.evidence_type",
+                message=(
+                    f"Policy requires evidence type in ({allowed}), but report evidence "
+                    "classification is 'unknown'."
+                ),
+            )
+        )
+    else:
+        findings.append(
+            Finding(
+                code="POLICY_EVIDENCE_TYPE_MISMATCH",
+                category="failed",
+                subject="policy.evidence_type",
+                message=(
+                    f"Policy requires evidence type in ({allowed}), but report is classified "
+                    f"as '{evidence_cls.classification}'."
+                ),
+            )
+        )
+
+
+def _evaluate_policy_provenance(
+    policy: EvidencePolicy,
+    provenance: list[ProvenanceCheck],
+    findings: list[Finding],
+) -> None:
+    if not policy.required_provenance_fields:
+        return
+    prov_by_field = {check.field: check for check in provenance}
+    for req_field in policy.required_provenance_fields:
+        check = prov_by_field.get(req_field)
+        subject = f"policy.provenance.{req_field}"
+        if check is not None and check.status == STATUS_PASS:
+            findings.append(
+                Finding(
+                    code="POLICY_PROVENANCE_SATISFIED",
+                    category="passed",
+                    subject=subject,
+                    message=f"Required provenance field '{req_field}' is present and verified.",
+                )
+            )
+        elif check is not None and check.status == STATUS_FAIL:
+            findings.append(
+                Finding(
+                    code="POLICY_PROVENANCE_FAILED",
+                    category="failed",
+                    subject=subject,
+                    message=f"Required provenance field '{req_field}' failed verification: {check.message}",
+                )
+            )
+        else:
+            findings.append(
+                Finding(
+                    code="MISSING_REQUIRED_PROVENANCE",
+                    category="missing",
+                    subject=subject,
+                    message=f"Required provenance field '{req_field}' is missing or unverified.",
+                )
+            )
+
+
+def _evaluate_policy_benchmarks(
+    policy: EvidencePolicy,
+    data: NormalizedEvidenceInput,
+    findings: list[Finding],
+) -> None:
+    if not policy.required_benchmarks:
+        return
+    present_names: set[str] = set()
+    for bench in data.benchmarks:
+        present_names.add(bench.name)
+        raw_bench = bench.raw.get("benchmark")
+        if isinstance(raw_bench, str) and raw_bench.strip():
+            present_names.add(raw_bench.strip())
+
+    for req_bench in policy.required_benchmarks:
+        subject = f"policy.benchmark.{req_bench}"
+        if req_bench in present_names:
+            findings.append(
+                Finding(
+                    code="POLICY_BENCHMARK_PRESENT",
+                    category="passed",
+                    subject=subject,
+                    message=f"Required benchmark '{req_bench}' is present in the report.",
+                )
+            )
+        else:
+            findings.append(
+                Finding(
+                    code="MISSING_REQUIRED_BENCHMARK",
+                    category="missing",
+                    subject=subject,
+                    message=(
+                        f"Required benchmark '{req_bench}' is completely omitted from the report."
+                    ),
+                )
+            )
+
+
+def _evaluate_policy_artifact_roles(
+    policy: EvidencePolicy,
+    artifacts: list[ArtifactAuditEntry],
+    findings: list[Finding],
+) -> None:
+    for req in policy.required_artifact_roles:
+        matches = [
+            entry
+            for entry in artifacts
+            if entry.role == req.role
+            and (req.benchmark is None or entry.benchmark == req.benchmark)
+        ]
+        label = f"{req.benchmark}.{req.role}" if req.benchmark else req.role
+        subject = f"policy.artifact_role.{label}"
+        if any(entry.status == STATUS_PASS for entry in matches):
+            findings.append(
+                Finding(
+                    code="POLICY_ARTIFACT_ROLE_VERIFIED",
+                    category="passed",
+                    subject=subject,
+                    message=f"Required artifact role '{label}' is present and SHA-256 verified.",
+                )
+            )
+        elif any(entry.status == STATUS_FAIL for entry in matches):
+            findings.append(
+                Finding(
+                    code="REQUIRED_ARTIFACT_ROLE_FAILED",
+                    category="failed",
+                    subject=subject,
+                    message=(
+                        f"Required artifact role '{label}' failed integrity verification."
+                    ),
+                )
+            )
+        else:
+            findings.append(
+                Finding(
+                    code="MISSING_REQUIRED_ARTIFACT_ROLE",
+                    category="missing",
+                    subject=subject,
+                    message=(
+                        f"Required artifact role '{label}' is missing or unverified "
+                        "(omitted from manifest and/or not verified on disk)."
+                    ),
+                )
+            )
+
+
+def _evaluate_policy_artifact_paths(
+    policy: EvidencePolicy,
+    artifacts: list[ArtifactAuditEntry],
+    findings: list[Finding],
+) -> None:
+    for req_path in policy.required_artifact_paths:
+        matches = [
+            entry
+            for entry in artifacts
+            if _normalize_policy_rel_path(entry.path) == req_path
+        ]
+        subject = f"policy.artifact_path.{req_path}"
+        if any(entry.status == STATUS_PASS for entry in matches):
+            findings.append(
+                Finding(
+                    code="POLICY_ARTIFACT_PATH_VERIFIED",
+                    category="passed",
+                    subject=subject,
+                    message=f"Required artifact path '{req_path}' is present and SHA-256 verified.",
+                )
+            )
+        elif any(entry.status == STATUS_FAIL for entry in matches):
+            findings.append(
+                Finding(
+                    code="REQUIRED_ARTIFACT_PATH_FAILED",
+                    category="failed",
+                    subject=subject,
+                    message=(
+                        f"Required artifact path '{req_path}' failed integrity verification."
+                    ),
+                )
+            )
+        else:
+            findings.append(
+                Finding(
+                    code="MISSING_REQUIRED_ARTIFACT_PATH",
+                    category="missing",
+                    subject=subject,
+                    message=(
+                        f"Required artifact path '{req_path}' is missing or unverified "
+                        "(omitted from manifest and/or not verified on disk)."
+                    ),
+                )
+            )
+
+
+def evaluate_evidence_policy(
+    policy: EvidencePolicy | None,
+    *,
+    data: NormalizedEvidenceInput,
+    evidence_cls: EvidenceClassification,
+    provenance: list[ProvenanceCheck],
+    artifacts: list[ArtifactAuditEntry],
+) -> list[Finding]:
+    """Evaluate a required-evidence policy against normalized report data and audit results."""
+    if policy is None:
+        return [
+            Finding(
+                code="NO_REQUIRED_EVIDENCE_POLICY",
+                category="human_review",
+                subject="policy",
+                message=(
+                    "No explicit required-evidence policy was supplied; Guardian audited only "
+                    "what the report declared and cannot prove omitted evidence was not required."
+                ),
+            )
+        ]
+
+    findings: list[Finding] = []
+    for err in policy.parse_errors:
+        findings.append(
+            Finding(
+                code="INVALID_POLICY",
+                category="failed",
+                subject="policy",
+                message=err,
+            )
+        )
+
+    for unk in policy.unknown_requirements:
+        subject = f"policy.{unk.key}"
+        findings.append(
+            Finding(
+                code="UNVERIFIED_POLICY_REQUIREMENT",
+                category="missing",
+                subject=subject,
+                message=unk.reason,
+            )
+        )
+        findings.append(
+            Finding(
+                code="HUMAN_REVIEW_UNVERIFIED_POLICY_REQUIREMENT",
+                category="human_review",
+                subject=subject,
+                message=(
+                    f"Human review required: policy requirement '{unk.key}' is unknown to "
+                    "Guardian core and was left unverified."
+                ),
+            )
+        )
+
+    _evaluate_policy_evidence_types(policy, evidence_cls, findings)
+    _evaluate_policy_provenance(policy, provenance, findings)
+    _evaluate_policy_benchmarks(policy, data, findings)
+    _evaluate_policy_artifact_roles(policy, artifacts, findings)
+    _evaluate_policy_artifact_paths(policy, artifacts, findings)
+    return findings

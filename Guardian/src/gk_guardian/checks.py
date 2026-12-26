@@ -1469,6 +1469,7 @@ def verify_artifacts(
     data: NormalizedEvidenceInput,
     *,
     artifacts_dir: str | Path | None = None,
+    require_complete_directory_coverage: bool = True,
 ) -> tuple[list[ArtifactAuditEntry], list[Finding]]:
     """Audit artifact manifests, SHA-256 integrity, and unavailable/ephemeral source paths."""
     entries: list[ArtifactAuditEntry] = []
@@ -1776,6 +1777,7 @@ def verify_artifacts(
             findings,
             base_dir=base_dir,
             source_path=data.source_path,
+            require_complete_directory_coverage=require_complete_directory_coverage,
         )
 
     return entries, findings
@@ -1892,35 +1894,459 @@ def _collect_source_references(
     return refs, problems
 
 
-def _manifest_match(
+def _is_directory_reference(
     ref_path: str,
     *,
     role: str,
+    base_dir: Path | None,
+    report_dir: Path | None,
+) -> bool:
+    """Return True when a referenced source path names a directory rather than a single file."""
+    if role == "case_dir" or role.endswith("_dir"):
+        return True
+    stripped = ref_path.strip().replace("\\", "/")
+    if stripped.endswith("/"):
+        return True
+    if _is_absolute_ref(ref_path):
+        if base_dir is None:
+            return False
+        try:
+            candidate = Path(ref_path).resolve()
+            candidate.relative_to(base_dir)
+        except (OSError, ValueError):
+            return False
+        return candidate.is_dir()
+    for root in (base_dir, report_dir):
+        if root is None:
+            continue
+        located = _safe_resolve_under(root, ref_path)
+        if located is not None and located.is_dir():
+            return True
+    return False
+
+
+def _walk_directory_files(
+    dir_resolved: Path,
+    *,
+    base_dir: Path,
+) -> tuple[list[Path], list[str]]:
+    """Collect all regular files under dir_resolved and flag symlinks escaping the directory."""
+    files: list[Path] = []
+    unsafe_symlinks: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(dir_resolved, followlinks=False):
+        current = Path(dirpath)
+        dirnames.sort()
+        filenames.sort()
+        for name in list(dirnames):
+            full = current / name
+            if full.is_symlink():
+                dirnames.remove(name)
+                try:
+                    target = full.resolve()
+                    target.relative_to(dir_resolved)
+                    target.relative_to(base_dir)
+                except (OSError, ValueError):
+                    unsafe_symlinks.append(full.relative_to(dir_resolved).as_posix())
+                    continue
+                if not target.exists():
+                    unsafe_symlinks.append(full.relative_to(dir_resolved).as_posix())
+        for name in filenames:
+            full = current / name
+            if full.is_symlink():
+                try:
+                    target = full.resolve()
+                    target.relative_to(dir_resolved)
+                    target.relative_to(base_dir)
+                except (OSError, ValueError):
+                    unsafe_symlinks.append(full.relative_to(dir_resolved).as_posix())
+                    continue
+                if not target.is_file():
+                    unsafe_symlinks.append(full.relative_to(dir_resolved).as_posix())
+                    continue
+                files.append(target)
+            else:
+                files.append(full.resolve())
+    return sorted(set(files)), sorted(set(unsafe_symlinks))
+
+
+def _resolve_referenced_directory(
+    ref_path: str,
+    *,
+    base_dir: Path,
+) -> tuple[Path | None, str | None]:
+    """Resolve a directory reference under base_dir. Returns (dir_path, error_kind)."""
+    if _is_absolute_ref(ref_path):
+        try:
+            candidate = Path(ref_path).resolve()
+            candidate.relative_to(base_dir)
+        except (OSError, ValueError):
+            return None, "ephemeral" if is_ephemeral_path(ref_path) else "unaccounted"
+        if not candidate.is_dir():
+            return None, "ephemeral" if is_ephemeral_path(ref_path) else "unaccounted"
+        return candidate, None
+
+    candidate = _safe_resolve_under(base_dir, ref_path)
+    if candidate is None:
+        return None, "unsafe"
+    if not candidate.is_dir():
+        return None, "unaccounted"
+    return candidate, None
+
+
+def _build_manifest_index(
+    manifest: list[ArtifactAuditEntry],
+    *,
+    base_dir: Path,
+) -> dict[Path, list[ArtifactAuditEntry]]:
+    index: dict[Path, list[ArtifactAuditEntry]] = {}
+    for entry in manifest:
+        if not entry.path or entry.path == "None":
+            continue
+        resolved = _safe_resolve_under(base_dir, entry.path)
+        if resolved is not None:
+            index.setdefault(resolved, []).append(entry)
+    return index
+
+
+def _audit_directory_reference(
+    bench_name: str,
+    role: str,
+    ref_path: str,
+    *,
+    manifest: list[ArtifactAuditEntry],
+    entries: list[ArtifactAuditEntry],
+    findings: list[Finding],
+    base_dir: Path | None,
+    require_complete_directory_coverage: bool,
+) -> None:
+    """Verify whole-directory completeness: every file inside the directory must be manifest-verified."""
+    subject = f"{bench_name}.{role}"
+
+    if not _is_absolute_ref(ref_path) and _normalize_rel_path(ref_path) is None:
+        entries.append(
+            ArtifactAuditEntry(
+                benchmark=bench_name,
+                role=role,
+                path=ref_path,
+                status=STATUS_FAIL,
+                message="Referenced source directory path is unsafe (path traversal) and was rejected.",
+            )
+        )
+        findings.append(
+            Finding(
+                code="UNSAFE_SOURCE_ARTIFACT_PATH",
+                category="failed",
+                subject=subject,
+                message=f"Rejected unsafe source directory reference '{role}' ('{ref_path}').",
+            )
+        )
+        return
+
+    if base_dir is None:
+        if is_ephemeral_path(ref_path):
+            entries.append(
+                ArtifactAuditEntry(
+                    benchmark=bench_name,
+                    role=role,
+                    path=ref_path,
+                    status=STATUS_MISSING,
+                    message="Referenced source directory points to an ephemeral CI/temp path; persisted artifacts cannot substitute for it.",
+                )
+            )
+            findings.append(
+                Finding(
+                    code="EPHEMERAL_SOURCE_ARTIFACT",
+                    category="missing",
+                    subject=subject,
+                    message=(
+                        f"Source directory '{role}' points to unavailable ephemeral path "
+                        f"'{ref_path}'; other verified artifacts do not cover it."
+                    ),
+                )
+            )
+            return
+        entries.append(
+            ArtifactAuditEntry(
+                benchmark=bench_name,
+                role=role,
+                path=ref_path,
+                status=STATUS_MISSING,
+                message="Directory contents cannot be verified for completeness without --artifacts-dir.",
+            )
+        )
+        findings.append(
+            Finding(
+                code="UNVERIFIED_DIRECTORY_CONTENTS",
+                category="missing",
+                subject=subject,
+                message=(
+                    f"Source directory '{role}' ('{ref_path}') cannot be verified as complete "
+                    "without inspecting its full contents under --artifacts-dir; individual "
+                    "manifest entries inside the directory do not establish directory completeness."
+                ),
+            )
+        )
+        return
+
+    dir_resolved, err_kind = _resolve_referenced_directory(ref_path, base_dir=base_dir)
+    if dir_resolved is None:
+        if err_kind == "unsafe":
+            entries.append(
+                ArtifactAuditEntry(
+                    benchmark=bench_name,
+                    role=role,
+                    path=ref_path,
+                    status=STATUS_FAIL,
+                    message="Referenced source directory path is unsafe (path traversal) and was rejected.",
+                )
+            )
+            findings.append(
+                Finding(
+                    code="UNSAFE_SOURCE_ARTIFACT_PATH",
+                    category="failed",
+                    subject=subject,
+                    message=f"Rejected unsafe source directory reference '{role}' ('{ref_path}').",
+                )
+            )
+        elif err_kind == "ephemeral":
+            entries.append(
+                ArtifactAuditEntry(
+                    benchmark=bench_name,
+                    role=role,
+                    path=ref_path,
+                    status=STATUS_MISSING,
+                    message="Referenced source directory points to an ephemeral CI/temp path; persisted artifacts cannot substitute for it.",
+                )
+            )
+            findings.append(
+                Finding(
+                    code="EPHEMERAL_SOURCE_ARTIFACT",
+                    category="missing",
+                    subject=subject,
+                    message=(
+                        f"Source directory '{role}' points to unavailable ephemeral path "
+                        f"'{ref_path}'; other verified artifacts do not cover it."
+                    ),
+                )
+            )
+        else:
+            entries.append(
+                ArtifactAuditEntry(
+                    benchmark=bench_name,
+                    role=role,
+                    path=ref_path,
+                    status=STATUS_MISSING,
+                    message="Referenced source directory does not exist under --artifacts-dir.",
+                )
+            )
+            findings.append(
+                Finding(
+                    code="UNACCOUNTED_SOURCE_ARTIFACT",
+                    category="missing",
+                    subject=subject,
+                    message=(
+                        f"Source directory '{role}' ('{ref_path}') referenced by benchmark "
+                        f"'{bench_name}' does not exist under --artifacts-dir."
+                    ),
+                )
+            )
+        return
+
+    disk_files, unsafe_symlinks = _walk_directory_files(dir_resolved, base_dir=base_dir)
+    if unsafe_symlinks:
+        sample = ", ".join(unsafe_symlinks[:10])
+        entries.append(
+            ArtifactAuditEntry(
+                benchmark=bench_name,
+                role=role,
+                path=ref_path,
+                status=STATUS_FAIL,
+                message=f"Directory contains unsafe or escaping symlink(s): {sample}",
+            )
+        )
+        findings.append(
+            Finding(
+                code="UNSAFE_SOURCE_ARTIFACT_PATH",
+                category="failed",
+                subject=subject,
+                message=(
+                    f"Source directory '{role}' ('{ref_path}') contains unsafe symlink(s) "
+                    f"escaping the directory: {sample}."
+                ),
+            )
+        )
+        return
+
+    if not disk_files:
+        entries.append(
+            ArtifactAuditEntry(
+                benchmark=bench_name,
+                role=role,
+                path=ref_path,
+                status=STATUS_MISSING,
+                message="Referenced source directory contains zero files.",
+            )
+        )
+        findings.append(
+            Finding(
+                code="EMPTY_SOURCE_DIRECTORY",
+                category="missing",
+                subject=subject,
+                message=(
+                    f"Source directory '{role}' ('{ref_path}') is empty and contains no "
+                    "verifiable evidence files."
+                ),
+            )
+        )
+        return
+
+    manifest_index = _build_manifest_index(manifest, base_dir=base_dir)
+    dir_rel = dir_resolved.relative_to(base_dir).as_posix()
+    dir_prefix = "" if dir_rel == "." else f"{dir_rel}/"
+
+    verified_files: list[str] = []
+    uncovered_files: list[str] = []
+    failed_files: list[str] = []
+    unverified_files: list[str] = []
+
+    for file_path in disk_files:
+        rel_str = file_path.relative_to(base_dir).as_posix()
+        matched = manifest_index.get(file_path, [])
+        if not matched:
+            uncovered_files.append(rel_str)
+        elif any(e.status == STATUS_FAIL for e in matched):
+            failed_files.append(rel_str)
+        elif any(e.status == STATUS_PASS for e in matched):
+            verified_files.append(rel_str)
+        else:
+            unverified_files.append(rel_str)
+
+    for entry in manifest:
+        norm = _normalize_rel_path(entry.path) if entry.path else None
+        if norm is None:
+            continue
+        if dir_prefix and not norm.startswith(dir_prefix):
+            continue
+        if entry.status == STATUS_FAIL and norm not in failed_files:
+            failed_files.append(norm)
+        elif entry.status not in (STATUS_PASS, STATUS_FAIL) and norm not in unverified_files:
+            unverified_files.append(norm)
+
+    if failed_files:
+        sample = ", ".join(sorted(failed_files)[:10])
+        findings.append(
+            Finding(
+                code="SOURCE_ARTIFACT_INTEGRITY_FAILED",
+                category="failed",
+                subject=subject,
+                message=(
+                    f"Source directory '{role}' ('{ref_path}') contains {len(failed_files)} file(s) "
+                    f"that failed integrity verification: {sample}."
+                ),
+            )
+        )
+
+    if uncovered_files:
+        sample = ", ".join(sorted(uncovered_files)[:10])
+        if require_complete_directory_coverage:
+            entries.append(
+                ArtifactAuditEntry(
+                    benchmark=bench_name,
+                    role=role,
+                    path=ref_path,
+                    status=STATUS_MISSING,
+                    message=(
+                        f"{len(uncovered_files)} of {len(disk_files)} file(s) in directory are not "
+                        f"listed and SHA-256 verified in the manifest: {sample}"
+                    ),
+                )
+            )
+            findings.append(
+                Finding(
+                    code="INCOMPLETE_DIRECTORY_COVERAGE",
+                    category="missing",
+                    subject=subject,
+                    message=(
+                        f"Source directory '{role}' ('{ref_path}') has incomplete manifest coverage: "
+                        f"{len(verified_files)}/{len(disk_files)} file(s) verified, "
+                        f"{len(uncovered_files)} unlisted/unhashed file(s) ({sample}). "
+                        "Verified files inside a directory do not establish that the entire directory is complete."
+                    ),
+                )
+            )
+        else:
+            findings.append(
+                Finding(
+                    code="DIRECTORY_COMPLETENESS_RELAXED",
+                    category="human_review",
+                    subject=subject,
+                    message=(
+                        f"Policy disabled require_complete_directory_coverage; source directory "
+                        f"'{role}' ('{ref_path}') has {len(uncovered_files)} unlisted file(s) ({sample})."
+                    ),
+                )
+            )
+
+    if unverified_files:
+        sample = ", ".join(sorted(unverified_files)[:10])
+        findings.append(
+            Finding(
+                code="SOURCE_ARTIFACT_NOT_VERIFIED",
+                category="missing",
+                subject=subject,
+                message=(
+                    f"Source directory '{role}' ('{ref_path}') has {len(unverified_files)} manifest "
+                    f"file(s) missing or unverified on disk: {sample}."
+                ),
+            )
+        )
+
+    if not failed_files and not unverified_files and (
+        not uncovered_files or not require_complete_directory_coverage
+    ):
+        if verified_files:
+            findings.append(
+                Finding(
+                    code="SOURCE_ARTIFACT_ACCOUNTED",
+                    category="passed",
+                    subject=subject,
+                    message=(
+                        f"Source directory '{role}' ('{ref_path}') is completely covered: "
+                        f"all {len(verified_files)}/{len(disk_files)} file(s) are present and SHA-256 verified."
+                    ),
+                )
+            )
+        else:
+            entries.append(
+                ArtifactAuditEntry(
+                    benchmark=bench_name,
+                    role=role,
+                    path=ref_path,
+                    status=STATUS_MISSING,
+                    message="Referenced source directory has zero manifest-verified files.",
+                )
+            )
+            findings.append(
+                Finding(
+                    code="UNACCOUNTED_SOURCE_ARTIFACT",
+                    category="missing",
+                    subject=subject,
+                    message=(
+                        f"Source directory '{role}' ('{ref_path}') has no manifest-verified files."
+                    ),
+                )
+            )
+
+
+def _manifest_match(
+    ref_path: str,
+    *,
     manifest: list[ArtifactAuditEntry],
     base_dir: Path | None,
     report_dir: Path | None,
 ) -> ArtifactAuditEntry | None:
     """Find the manifest entry that is the same file as ref_path. Basename-only similarity never matches."""
     candidates = [entry for entry in manifest if entry.path and entry.path != "None"]
-
-    if role == "case_dir":
-        # A case directory is covered only by manifest files located inside that exact directory.
-        ref_norm = _normalize_rel_path(ref_path) if not _is_absolute_ref(ref_path) else None
-        for entry in candidates:
-            entry_norm = _normalize_rel_path(entry.path)
-            if ref_norm is not None and entry_norm is not None and entry_norm.startswith(ref_norm + "/"):
-                return entry
-            if base_dir is not None and _is_absolute_ref(ref_path) and entry_norm is not None:
-                case_resolved = Path(ref_path).resolve()
-                entry_resolved = _safe_resolve_under(base_dir, entry.path)
-                if entry_resolved is not None:
-                    try:
-                        entry_resolved.relative_to(case_resolved)
-                    except ValueError:
-                        continue
-                    if entry_resolved != case_resolved:
-                        return entry
-        return None
 
     if not _is_absolute_ref(ref_path):
         ref_norm = _normalize_rel_path(ref_path)
@@ -1929,8 +2355,6 @@ def _manifest_match(
         for entry in candidates:
             if _normalize_rel_path(entry.path) == ref_norm:
                 return entry
-        # Relative references may be relative to the report file or to the artifacts directory;
-        # accept only when both resolve to the identical file on disk.
         ref_locations: list[Path] = []
         for root in (base_dir, report_dir):
             if root is None:
@@ -1948,7 +2372,6 @@ def _manifest_match(
                         return entry
         return None
 
-    # Absolute reference: it must resolve to the same on-disk file as a manifest entry.
     if base_dir is None:
         return None
     ref_resolved = Path(ref_path).resolve()
@@ -1967,6 +2390,52 @@ def _manifest_match(
     return None
 
 
+def _record_file_match_finding(
+    findings: list[Finding],
+    *,
+    subject: str,
+    role: str,
+    ref_path: str,
+    match: ArtifactAuditEntry,
+) -> None:
+    if match.status == STATUS_PASS:
+        findings.append(
+            Finding(
+                code="SOURCE_ARTIFACT_ACCOUNTED",
+                category="passed",
+                subject=subject,
+                message=(
+                    f"Source artifact '{role}' ('{ref_path}') is covered by verified "
+                    f"manifest artifact '{match.path}'."
+                ),
+            )
+        )
+    elif match.status == STATUS_FAIL:
+        findings.append(
+            Finding(
+                code="SOURCE_ARTIFACT_INTEGRITY_FAILED",
+                category="failed",
+                subject=subject,
+                message=(
+                    f"Source artifact '{role}' ('{ref_path}') maps to manifest artifact "
+                    f"'{match.path}', which failed integrity verification."
+                ),
+            )
+        )
+    else:
+        findings.append(
+            Finding(
+                code="SOURCE_ARTIFACT_NOT_VERIFIED",
+                category="missing",
+                subject=subject,
+                message=(
+                    f"Source artifact '{role}' ('{ref_path}') maps to manifest artifact "
+                    f"'{match.path}', which is missing or not verified on disk."
+                ),
+            )
+        )
+
+
 def _audit_referenced_sources(
     data: NormalizedEvidenceInput,
     entries: list[ArtifactAuditEntry],
@@ -1974,11 +2443,12 @@ def _audit_referenced_sources(
     *,
     base_dir: Path | None,
     source_path: str | None,
+    require_complete_directory_coverage: bool = True,
 ) -> None:
-    """Cross-check every source file referenced by every benchmark against the artifact manifest.
+    """Cross-check every source file or directory referenced by every benchmark against the manifest.
 
     Runs even when the manifest is non-empty, so valid verified artifacts can never hide a
-    referenced source file that is missing, ephemeral, unaccounted for, or unverified.
+    referenced source file or incomplete directory.
     """
     manifest = list(entries)
     report_dir: Path | None = None
@@ -1991,60 +2461,42 @@ def _audit_referenced_sources(
         refs, problems = _collect_source_references(bench)
         findings.extend(problems)
         for role, ref_path in refs:
+            if _is_directory_reference(
+                ref_path,
+                role=role,
+                base_dir=base_dir,
+                report_dir=report_dir,
+            ):
+                _audit_directory_reference(
+                    bench.name,
+                    role,
+                    ref_path,
+                    manifest=manifest,
+                    entries=entries,
+                    findings=findings,
+                    base_dir=base_dir,
+                    require_complete_directory_coverage=require_complete_directory_coverage,
+                )
+                continue
+
             subject = f"{bench.name}.{role}"
             if is_ephemeral_path(ref_path):
-                # An absolute temp/CI path is still covered when it resolves to the very same
-                # on-disk file (or, for case_dir, directory) that a manifest entry verifies.
-                # A vanished ephemeral path, or one outside --artifacts-dir, is never covered
-                # by other artifacts, and basename similarity never counts as a match.
                 local_match = None
                 if base_dir is not None and _is_absolute_ref(ref_path):
                     local_match = _manifest_match(
                         ref_path,
-                        role=role,
                         manifest=manifest,
                         base_dir=base_dir,
                         report_dir=report_dir,
                     )
-                    if role == "case_dir" and not Path(ref_path).resolve().is_dir():
-                        local_match = None
                 if local_match is not None:
-                    if local_match.status == STATUS_PASS:
-                        findings.append(
-                            Finding(
-                                code="SOURCE_ARTIFACT_ACCOUNTED",
-                                category="passed",
-                                subject=subject,
-                                message=(
-                                    f"Source artifact '{role}' ('{ref_path}') resolves to the same "
-                                    f"local file as verified manifest artifact '{local_match.path}'."
-                                ),
-                            )
-                        )
-                    elif local_match.status == STATUS_FAIL:
-                        findings.append(
-                            Finding(
-                                code="SOURCE_ARTIFACT_INTEGRITY_FAILED",
-                                category="failed",
-                                subject=subject,
-                                message=(
-                                    f"Source artifact '{role}' ('{ref_path}') maps to manifest artifact "
-                                    f"'{local_match.path}', which failed integrity verification."
-                                ),
-                            )
-                        )
-                    else:
-                        findings.append(
-                            Finding(
-                                code="SOURCE_ARTIFACT_NOT_VERIFIED",
-                                category="missing",
-                                subject=subject,
-                                message=(
-                                    f"Source artifact '{role}' ('{ref_path}') maps to manifest artifact "
-                                    f"'{local_match.path}', which is missing or not verified on disk."
-                                ),
-                            )
-                        )
+                    _record_file_match_finding(
+                        findings,
+                        subject=subject,
+                        role=role,
+                        ref_path=ref_path,
+                        match=local_match,
+                    )
                     continue
                 entries.append(
                     ArtifactAuditEntry(
@@ -2090,7 +2542,6 @@ def _audit_referenced_sources(
 
             match = _manifest_match(
                 ref_path,
-                role=role,
                 manifest=manifest,
                 base_dir=base_dir,
                 report_dir=report_dir,
@@ -2119,39 +2570,10 @@ def _audit_referenced_sources(
                 )
                 continue
 
-            if match.status == STATUS_PASS:
-                findings.append(
-                    Finding(
-                        code="SOURCE_ARTIFACT_ACCOUNTED",
-                        category="passed",
-                        subject=subject,
-                        message=(
-                            f"Source artifact '{role}' ('{ref_path}') is covered by verified "
-                            f"manifest artifact '{match.path}'."
-                        ),
-                    )
-                )
-            elif match.status == STATUS_FAIL:
-                findings.append(
-                    Finding(
-                        code="SOURCE_ARTIFACT_INTEGRITY_FAILED",
-                        category="failed",
-                        subject=subject,
-                        message=(
-                            f"Source artifact '{role}' ('{ref_path}') maps to manifest artifact "
-                            f"'{match.path}', which failed integrity verification."
-                        ),
-                    )
-                )
-            else:
-                findings.append(
-                    Finding(
-                        code="SOURCE_ARTIFACT_NOT_VERIFIED",
-                        category="missing",
-                        subject=subject,
-                        message=(
-                            f"Source artifact '{role}' ('{ref_path}') maps to manifest artifact "
-                            f"'{match.path}', which is missing or not verified on disk."
-                        ),
-                    )
-                )
+            _record_file_match_finding(
+                findings,
+                subject=subject,
+                role=role,
+                ref_path=ref_path,
+                match=match,
+            )

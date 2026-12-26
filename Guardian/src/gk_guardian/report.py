@@ -256,16 +256,24 @@ def check_output_path_safety(
     *,
     input_path: str | Path,
     artifacts_dir: str | Path | None = None,
+    policy_path: str | Path | None = None,
     other_output_path: str | Path | None = None,
     label: str = "output",
 ) -> None:
-    """Refuse output paths that resolve onto the input report, evidence files, or the artifacts directory."""
+    """Refuse output paths that resolve onto the input report, policy file, evidence files, or the artifacts directory."""
     target = _resolved(output_path)
     input_resolved = _resolved(input_path)
     if target == input_resolved or _same_existing_file(target, input_resolved):
         raise UnsafeOutputPathError(
             f"Refusing to write {label} '{output_path}': it resolves to the input report '{input_path}'."
         )
+
+    if policy_path is not None:
+        policy_resolved = _resolved(policy_path)
+        if target == policy_resolved or _same_existing_file(target, policy_resolved):
+            raise UnsafeOutputPathError(
+                f"Refusing to write {label} '{output_path}': it resolves to the policy file '{policy_path}'."
+            )
 
     if artifacts_dir is not None:
         artifacts_root = _resolved(artifacts_dir)
@@ -295,6 +303,7 @@ def write_report_output(
     *,
     input_path: str | Path,
     artifacts_dir: str | Path | None = None,
+    policy_path: str | Path | None = None,
     other_output_path: str | Path | None = None,
     label: str = "output",
 ) -> None:
@@ -303,6 +312,7 @@ def write_report_output(
         output_path,
         input_path=input_path,
         artifacts_dir=artifacts_dir,
+        policy_path=policy_path,
         other_output_path=other_output_path,
         label=label,
     )
@@ -313,6 +323,7 @@ def write_report_output(
         output_path,
         input_path=input_path,
         artifacts_dir=artifacts_dir,
+        policy_path=policy_path,
         other_output_path=other_output_path,
         label=label,
     )

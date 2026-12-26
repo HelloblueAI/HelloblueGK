@@ -14,6 +14,12 @@ from .checks import (
     verify_benchmark,
     verify_provenance,
 )
+from .policy import (
+    EvidencePolicy,
+    evaluate_evidence_policy,
+    load_evidence_policy,
+    parse_evidence_policy,
+)
 from .models import (
     EVIDENCE_UNKNOWN,
     GUARDIAN_SCHEMA_VERSION,
@@ -78,11 +84,22 @@ def _corrupted_report(
     )
 
 
+def _coerce_policy(
+    policy: EvidencePolicy | Mapping[str, Any] | None,
+) -> EvidencePolicy | None:
+    if policy is None:
+        return None
+    if isinstance(policy, EvidencePolicy):
+        return policy
+    return parse_evidence_policy(policy)
+
+
 def verify_report_data(
     payload: Any,
     *,
     source_path: str | None = None,
     artifacts_dir: str | Path | None = None,
+    policy: EvidencePolicy | Mapping[str, Any] | None = None,
 ) -> GuardianReport:
     """Verify an in-memory JSON object without mutating it or fabricating missing fields."""
     if not isinstance(payload, Mapping):
@@ -182,10 +199,27 @@ def verify_report_data(
     provenance_checks, prov_findings = verify_provenance(normalized)
     all_findings.extend(prov_findings)
 
+    resolved_policy = _coerce_policy(policy)
+    require_complete_dir = (
+        resolved_policy.require_complete_directory_coverage
+        if resolved_policy is not None
+        else True
+    )
     artifact_entries, art_findings = verify_artifacts(
-        normalized, artifacts_dir=artifacts_dir
+        normalized,
+        artifacts_dir=artifacts_dir,
+        require_complete_directory_coverage=require_complete_dir,
     )
     all_findings.extend(art_findings)
+
+    policy_findings = evaluate_evidence_policy(
+        resolved_policy,
+        data=normalized,
+        evidence_cls=evidence_cls,
+        provenance=provenance_checks,
+        artifacts=artifact_entries,
+    )
+    all_findings.extend(policy_findings)
 
     # Always require explicit human engineering sign-off on model/domain assumptions
     all_findings.append(
@@ -235,6 +269,8 @@ def verify_report_file(
     report_path: str | Path,
     *,
     artifacts_dir: str | Path | None = None,
+    policy: EvidencePolicy | Mapping[str, Any] | None = None,
+    policy_path: str | Path | None = None,
 ) -> GuardianReport:
     """Read and verify a JSON report file on disk without modifying any files."""
     path = Path(report_path)
@@ -254,8 +290,12 @@ def verify_report_file(
             source_path=source_str,
             code="CORRUPTED_JSON",
         )
+    effective_policy: EvidencePolicy | Mapping[str, Any] | None = policy
+    if effective_policy is None and policy_path is not None:
+        effective_policy = load_evidence_policy(policy_path)
     return verify_report_data(
         payload,
         source_path=source_str,
         artifacts_dir=artifacts_dir,
+        policy=effective_policy,
     )
