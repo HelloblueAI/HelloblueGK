@@ -1,0 +1,1444 @@
+"""Independent, read-only verification checks for GK Guardian Phase 1."""
+
+from __future__ import annotations
+
+from datetime import datetime
+import hashlib
+import math
+from pathlib import Path
+import re
+from typing import Any
+from urllib.parse import urlparse
+
+from .models import (
+    EVIDENCE_HYBRID,
+    EVIDENCE_PHYSICAL,
+    EVIDENCE_SIMULATED,
+    EVIDENCE_UNKNOWN,
+    STATUS_FAIL,
+    STATUS_MISSING,
+    STATUS_PASS,
+    STATUS_UNVERIFIED,
+    ArtifactAuditEntry,
+    BenchmarkVerification,
+    EvidenceClassification,
+    Finding,
+    MetricVerification,
+    NormalizedBenchmark,
+    NormalizedEvidenceInput,
+    ProvenanceCheck,
+)
+
+_HEX_40_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+_HEX_SHORT_RE = re.compile(r"^[0-9a-fA-F]{7,39}$")
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+_REL_ERROR_EPSILON = 1e-6
+
+_UNIT_SUFFIXES: tuple[tuple[str, str], ...] = (
+    ("_m_s2", "m/s^2"),
+    ("_m2_s", "m^2/s"),
+    ("_m_s", "m/s"),
+    ("_gpa", "GPa"),
+    ("_mpa", "MPa"),
+    ("_kpa", "kPa"),
+    ("_pct", "%"),
+    ("_ratio", "dimensionless"),
+    ("_deg", "deg"),
+    ("_rad", "rad"),
+    ("_mm", "mm"),
+    ("_cm", "cm"),
+    ("_um", "um"),
+    ("_in", "in"),
+    ("_ft", "ft"),
+    ("_pa", "Pa"),
+    ("_kn", "kN"),
+    ("_nm", "N*m"),
+    ("_ms", "ms"),
+    ("_hz", "Hz"),
+    ("_kg", "kg"),
+    ("_kw", "kW"),
+    ("_m", "m"),
+    ("_n", "N"),
+    ("_k", "K"),
+    ("_c", "C"),
+    ("_s", "s"),
+    ("_g", "g"),
+    ("_w", "W"),
+    ("_j", "J"),
+)
+
+_KNOWN_SIMULATION_SOLVERS = frozenset(
+    {
+        "calculix",
+        "openfoam",
+        "ansys",
+        "abaqus",
+        "comsol",
+        "nastran",
+        "fenics",
+        "su2",
+        "fluent",
+        "starccm",
+        "paraview",
+        "gmsh",
+        "elmer",
+        "code_aster",
+    }
+)
+
+_PHYSICAL_DETAIL_KEYS = frozenset(
+    {
+        "sensor",
+        "sensor_id",
+        "instrument",
+        "calibration_id",
+        "test_stand",
+        "hardware_serial",
+        "specimen_id",
+        "lab",
+        "daq",
+    }
+)
+
+_SOURCE_PATH_KEYS = (
+    "inp_path",
+    "dat_path",
+    "foam_file",
+    "case_dir",
+    "mesh_path",
+    "result_path",
+)
+
+_EPHEMERAL_PATH_MARKERS = (
+    "/home/runner/work/_temp/",
+    "/tmp/",
+    "/var/tmp/",
+    "/private/var/folders/",
+    "/appdata/local/temp/",
+)
+
+
+def is_finite_number(value: Any) -> bool:
+    """Return True if value is an int or float (excluding bool) and finite."""
+    if isinstance(value, bool):
+        return False
+    if not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(float(value))
+
+
+def _normalize_unit_label(label: str) -> str:
+    return label.strip().lower().replace(" ", "")
+
+
+def infer_unit_from_key(metric_key: str) -> str | None:
+    """Infer an unambiguous physical unit from a metric key suffix."""
+    lowered = metric_key.lower()
+    for suffix, unit in _UNIT_SUFFIXES:
+        if lowered.endswith(suffix):
+            return unit
+    return None
+
+
+def _resolve_metric_unit(
+    metric_key: str,
+    explicit_units: dict[str, Any],
+) -> tuple[str | None, str]:
+    inferred = infer_unit_from_key(metric_key)
+    raw_explicit = explicit_units.get(metric_key)
+    explicit = (
+        raw_explicit.strip()
+        if isinstance(raw_explicit, str) and raw_explicit.strip()
+        else None
+    )
+
+    if explicit and inferred:
+        if _normalize_unit_label(explicit) != _normalize_unit_label(inferred):
+            return f"{explicit} vs {inferred}", "conflict"
+        return explicit, "explicit"
+    if explicit:
+        return explicit, "explicit"
+    if inferred:
+        return inferred, "key_suffix"
+    return None, "missing"
+
+
+def is_ephemeral_path(raw_path: str) -> bool:
+    """Return True when a path points to an ephemeral CI runner or OS temp directory."""
+    lowered = raw_path.replace("\\", "/").lower()
+    return any(marker in lowered for marker in _EPHEMERAL_PATH_MARKERS)
+
+
+def verify_benchmark(
+    benchmark: NormalizedBenchmark,
+) -> tuple[BenchmarkVerification, list[Finding]]:
+    """Independently verify metrics, error math, units, consistency, and claimed ok flag."""
+    findings: list[Finding] = []
+    metric_results: list[MetricVerification] = []
+    consistency_notes: list[str] = []
+
+    all_keys = sorted(
+        set(benchmark.measured.keys())
+        | set(benchmark.analytical.keys())
+        | set(benchmark.relative_error.keys())
+        | set(benchmark.tolerance.keys())
+    )
+
+    independent_ok = True
+
+    if not all_keys:
+        independent_ok = False
+        findings.append(
+            Finding(
+                code="NO_METRICS",
+                category="failed",
+                subject=benchmark.name,
+                message="Benchmark contains no measurable metrics to verify.",
+            )
+        )
+
+    for key in all_keys:
+        issues: list[str] = []
+        raw_measured = benchmark.measured.get(key)
+        raw_analytical = benchmark.analytical.get(key)
+        raw_reported_err = benchmark.relative_error.get(key)
+        raw_tol = benchmark.tolerance.get(key)
+
+        unit, unit_source = _resolve_metric_unit(key, benchmark.units)
+        if unit_source == "missing":
+            findings.append(
+                Finding(
+                    code="MISSING_UNIT",
+                    category="missing",
+                    subject=f"{benchmark.name}.{key}",
+                    message=(
+                        f"Metric '{key}' has no explicit unit metadata and no "
+                        "recognized unit suffix."
+                    ),
+                )
+            )
+        elif unit_source == "conflict":
+            independent_ok = False
+            issues.append(f"Conflicting unit declarations ({unit}).")
+            findings.append(
+                Finding(
+                    code="UNIT_CONFLICT",
+                    category="failed",
+                    subject=f"{benchmark.name}.{key}",
+                    message=f"Metric '{key}' has conflicting unit declarations: {unit}.",
+                )
+            )
+
+        measured_val: float | None = None
+        analytical_val: float | None = None
+        reported_err_val: float | None = None
+        recomputed_err_val: float | None = None
+        tol_val: float | None = None
+        metric_passed = True
+
+        if key not in benchmark.measured:
+            metric_passed = False
+            issues.append("Missing measured value.")
+            findings.append(
+                Finding(
+                    code="MISSING_MEASURED_VALUE",
+                    category="missing",
+                    subject=f"{benchmark.name}.{key}",
+                    message=f"Metric '{key}' is missing from 'measured'.",
+                )
+            )
+        elif not is_finite_number(raw_measured):
+            metric_passed = False
+            issues.append(f"Corrupted measured value: {raw_measured!r}.")
+            findings.append(
+                Finding(
+                    code="CORRUPTED_MEASURED_VALUE",
+                    category="failed",
+                    subject=f"{benchmark.name}.{key}",
+                    message=f"Measured value for '{key}' is not a finite number: {raw_measured!r}.",
+                )
+            )
+        else:
+            measured_val = float(raw_measured)
+
+        if key not in benchmark.analytical:
+            metric_passed = False
+            issues.append("Missing analytical reference value.")
+            findings.append(
+                Finding(
+                    code="MISSING_ANALYTICAL_VALUE",
+                    category="missing",
+                    subject=f"{benchmark.name}.{key}",
+                    message=f"Metric '{key}' is missing from 'analytical'.",
+                )
+            )
+        elif not is_finite_number(raw_analytical):
+            metric_passed = False
+            issues.append(f"Corrupted analytical value: {raw_analytical!r}.")
+            findings.append(
+                Finding(
+                    code="CORRUPTED_ANALYTICAL_VALUE",
+                    category="failed",
+                    subject=f"{benchmark.name}.{key}",
+                    message=f"Analytical value for '{key}' is not a finite number: {raw_analytical!r}.",
+                )
+            )
+        else:
+            analytical_val = float(raw_analytical)
+
+        if key not in benchmark.tolerance:
+            metric_passed = False
+            issues.append("Missing tolerance threshold.")
+            findings.append(
+                Finding(
+                    code="MISSING_TOLERANCE",
+                    category="missing",
+                    subject=f"{benchmark.name}.{key}",
+                    message=f"Metric '{key}' is missing from 'tolerance'.",
+                )
+            )
+        elif not is_finite_number(raw_tol) or float(raw_tol) <= 0.0:
+            metric_passed = False
+            issues.append(f"Invalid tolerance threshold: {raw_tol!r}.")
+            findings.append(
+                Finding(
+                    code="CORRUPTED_TOLERANCE",
+                    category="failed",
+                    subject=f"{benchmark.name}.{key}",
+                    message=f"Tolerance for '{key}' must be a finite positive number, got {raw_tol!r}.",
+                )
+            )
+        else:
+            tol_val = float(raw_tol)
+
+        if key in benchmark.relative_error:
+            if not is_finite_number(raw_reported_err) or float(raw_reported_err) < 0.0:
+                metric_passed = False
+                issues.append(f"Corrupted reported relative_error: {raw_reported_err!r}.")
+                findings.append(
+                    Finding(
+                        code="CORRUPTED_REPORTED_ERROR",
+                        category="failed",
+                        subject=f"{benchmark.name}.{key}",
+                        message=(
+                            f"Reported relative_error for '{key}' must be a finite "
+                            f"non-negative number, got {raw_reported_err!r}."
+                        ),
+                    )
+                )
+            else:
+                reported_err_val = float(raw_reported_err)
+
+        if measured_val is not None and analytical_val is not None:
+            if analytical_val == 0.0:
+                if measured_val == 0.0:
+                    recomputed_err_val = 0.0
+                else:
+                    metric_passed = False
+                    issues.append("Analytical reference is 0 while measured value is non-zero.")
+                    findings.append(
+                        Finding(
+                            code="ZERO_ANALYTICAL_BASELINE",
+                            category="failed",
+                            subject=f"{benchmark.name}.{key}",
+                            message=(
+                                f"Cannot compute relative error for '{key}': analytical "
+                                f"value is 0.0 while measured is {measured_val}."
+                            ),
+                        )
+                    )
+            else:
+                recomputed_err_val = abs(measured_val - analytical_val) / abs(analytical_val)
+
+        if recomputed_err_val is not None and reported_err_val is not None:
+            diff = abs(reported_err_val - recomputed_err_val)
+            allowed = _REL_ERROR_EPSILON * max(1.0, abs(recomputed_err_val))
+            if diff > allowed:
+                metric_passed = False
+                issues.append(
+                    f"Reported relative_error ({reported_err_val:.6g}) disagrees with "
+                    f"recomputed error ({recomputed_err_val:.6g})."
+                )
+                findings.append(
+                    Finding(
+                        code="REPORTED_ERROR_MISMATCH",
+                        category="failed",
+                        subject=f"{benchmark.name}.{key}",
+                        message=(
+                            f"Reported relative_error ({reported_err_val:.8g}) contradicts "
+                            f"independently recomputed error ({recomputed_err_val:.8g})."
+                        ),
+                        details={
+                            "reported": reported_err_val,
+                            "recomputed": recomputed_err_val,
+                            "difference": diff,
+                        },
+                    )
+                )
+
+        if recomputed_err_val is not None and tol_val is not None:
+            if recomputed_err_val > tol_val:
+                metric_passed = False
+                issues.append(
+                    f"Recomputed error ({recomputed_err_val * 100.0:.4f}%) exceeds "
+                    f"tolerance ({tol_val * 100.0:.4f}%)."
+                )
+                findings.append(
+                    Finding(
+                        code="TOLERANCE_EXCEEDED",
+                        category="failed",
+                        subject=f"{benchmark.name}.{key}",
+                        message=(
+                            f"Metric '{key}' failed tolerance check: recomputed error "
+                            f"{recomputed_err_val * 100.0:.4f}% > tolerance {tol_val * 100.0:.4f}%."
+                        ),
+                        details={
+                            "recomputed_relative_error": recomputed_err_val,
+                            "tolerance": tol_val,
+                        },
+                    )
+                )
+
+        if metric_passed and recomputed_err_val is not None and tol_val is not None:
+            unit_note = f" [{unit}]" if unit else " [unit missing]"
+            findings.append(
+                Finding(
+                    code="METRIC_VERIFIED",
+                    category="passed",
+                    subject=f"{benchmark.name}.{key}",
+                    message=(
+                        f"Independently verified '{key}'{unit_note}: measured={measured_val:.6g}, "
+                        f"analytical={analytical_val:.6g}, recomputed error="
+                        f"{recomputed_err_val * 100.0:.4f}% <= tolerance {tol_val * 100.0:.4f}%."
+                    ),
+                )
+            )
+        else:
+            independent_ok = False
+
+        metric_results.append(
+            MetricVerification(
+                benchmark=benchmark.name,
+                metric=key,
+                measured=measured_val,
+                analytical=analytical_val,
+                reported_relative_error=reported_err_val,
+                recomputed_relative_error=recomputed_err_val,
+                tolerance=tol_val,
+                unit=unit,
+                unit_source=unit_source,
+                passed=metric_passed,
+                issues=issues,
+            )
+        )
+
+    # Internal mathematical decomposition check (e.g., Timoshenko = Euler-Bernoulli + shear)
+    eb_raw = benchmark.details.get("euler_bernoulli_deflection_mm")
+    shear_raw = benchmark.details.get("shear_deflection_mm")
+    tip_analytical_raw = benchmark.analytical.get("tip_deflection_mm")
+    if eb_raw is not None or shear_raw is not None:
+        if (
+            is_finite_number(eb_raw)
+            and is_finite_number(shear_raw)
+            and is_finite_number(tip_analytical_raw)
+        ):
+            eb_plus_shear = float(eb_raw) + float(shear_raw)
+            tip_analytical = float(tip_analytical_raw)
+            diff = abs(eb_plus_shear - tip_analytical)
+            if diff <= _REL_ERROR_EPSILON * max(1.0, abs(tip_analytical)):
+                note = (
+                    f"Analytical decomposition consistent: euler_bernoulli ({float(eb_raw):.6g} mm) "
+                    f"+ shear ({float(shear_raw):.6g} mm) = {eb_plus_shear:.6g} mm == "
+                    f"analytical tip_deflection_mm ({tip_analytical:.6g} mm)."
+                )
+                consistency_notes.append(note)
+                findings.append(
+                    Finding(
+                        code="DECOMPOSITION_CONSISTENT",
+                        category="passed",
+                        subject=benchmark.name,
+                        message=note,
+                    )
+                )
+            else:
+                independent_ok = False
+                note = (
+                    f"Analytical decomposition mismatch: euler_bernoulli ({float(eb_raw):.6g} mm) "
+                    f"+ shear ({float(shear_raw):.6g} mm) = {eb_plus_shear:.6g} mm != "
+                    f"analytical tip_deflection_mm ({tip_analytical:.6g} mm)."
+                )
+                consistency_notes.append(note)
+                findings.append(
+                    Finding(
+                        code="DECOMPOSITION_MISMATCH",
+                        category="failed",
+                        subject=benchmark.name,
+                        message=note,
+                    )
+                )
+        else:
+            independent_ok = False
+            findings.append(
+                Finding(
+                    code="CORRUPTED_DECOMPOSITION",
+                    category="failed",
+                    subject=benchmark.name,
+                    message=(
+                        "Deflection decomposition fields (euler_bernoulli_deflection_mm / "
+                        "shear_deflection_mm) are incomplete or non-numeric."
+                    ),
+                )
+            )
+
+    # Sanity-check mesh counts and runtime if present
+    for count_key in ("node_count", "element_count"):
+        if count_key in benchmark.details:
+            val = benchmark.details[count_key]
+            if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+                independent_ok = False
+                findings.append(
+                    Finding(
+                        code="CORRUPTED_MESH_COUNT",
+                        category="failed",
+                        subject=f"{benchmark.name}.{count_key}",
+                        message=f"Detail '{count_key}' must be a positive integer, got {val!r}.",
+                    )
+                )
+
+    if "runtime_seconds" in benchmark.details:
+        rt = benchmark.details["runtime_seconds"]
+        if not is_finite_number(rt) or float(rt) < 0.0:
+            independent_ok = False
+            findings.append(
+                Finding(
+                    code="CORRUPTED_RUNTIME",
+                    category="failed",
+                    subject=f"{benchmark.name}.runtime_seconds",
+                    message=f"Detail 'runtime_seconds' must be a finite non-negative number, got {rt!r}.",
+                )
+            )
+
+    # Check violations list
+    raw_violations = benchmark.details.get("violations")
+    violations_reported: list[str] = []
+    if raw_violations is not None:
+        if not isinstance(raw_violations, list):
+            independent_ok = False
+            findings.append(
+                Finding(
+                    code="CORRUPTED_VIOLATIONS",
+                    category="failed",
+                    subject=benchmark.name,
+                    message=f"Field 'details.violations' must be a list, got {type(raw_violations).__name__}.",
+                )
+            )
+        else:
+            violations_reported = [str(v) for v in raw_violations]
+            if violations_reported:
+                independent_ok = False
+                findings.append(
+                    Finding(
+                        code="REPORTED_VIOLATIONS_PRESENT",
+                        category="failed",
+                        subject=benchmark.name,
+                        message=(
+                            f"Benchmark reports {len(violations_reported)} violation(s): "
+                            f"{'; '.join(violations_reported)}."
+                        ),
+                    )
+                )
+
+    # Check claimed ok flag against independent result
+    claimed_ok: bool | None = None
+    contradicts_claimed_ok = False
+    if benchmark.claimed_ok is None:
+        findings.append(
+            Finding(
+                code="MISSING_OK_FLAG",
+                category="missing",
+                subject=benchmark.name,
+                message="Benchmark report does not include a boolean 'ok' flag.",
+            )
+        )
+    elif not isinstance(benchmark.claimed_ok, bool):
+        independent_ok = False
+        contradicts_claimed_ok = True
+        findings.append(
+            Finding(
+                code="CORRUPTED_OK_FLAG",
+                category="failed",
+                subject=benchmark.name,
+                message=f"Field 'ok' must be a boolean, got {benchmark.claimed_ok!r}.",
+            )
+        )
+    else:
+        claimed_ok = benchmark.claimed_ok
+        if claimed_ok is True and not independent_ok:
+            contradicts_claimed_ok = True
+            findings.append(
+                Finding(
+                    code="CONTRADICTORY_OK_TRUE",
+                    category="failed",
+                    subject=benchmark.name,
+                    message=(
+                        "CONTRADICTION: Report claimed ok=true, but independent Guardian "
+                        "verification failed."
+                    ),
+                )
+            )
+        elif claimed_ok is False and independent_ok:
+            contradicts_claimed_ok = True
+            findings.append(
+                Finding(
+                    code="CONTRADICTORY_OK_FALSE",
+                    category="failed",
+                    subject=benchmark.name,
+                    message=(
+                        "CONTRADICTION: Report claimed ok=false, but all independently "
+                        "checked metrics passed with no reported violations."
+                    ),
+                )
+            )
+        elif claimed_ok is True and independent_ok:
+            findings.append(
+                Finding(
+                    code="PASS_FAIL_CONSISTENT",
+                    category="passed",
+                    subject=benchmark.name,
+                    message=(
+                        "Independent numerical verification agrees with claimed ok=true "
+                        "(note: does not waive missing provenance or human review)."
+                    ),
+                )
+            )
+
+    verification = BenchmarkVerification(
+        name=benchmark.name,
+        solver=benchmark.solver,
+        solver_version=benchmark.solver_version,
+        claimed_ok=claimed_ok,
+        independent_ok=independent_ok,
+        contradicts_claimed_ok=contradicts_claimed_ok,
+        violations_reported=violations_reported,
+        metrics=metric_results,
+        consistency_notes=consistency_notes,
+    )
+    return verification, findings
+
+
+def classify_evidence(
+    data: NormalizedEvidenceInput,
+) -> tuple[EvidenceClassification, list[Finding]]:
+    """Distinguish simulated numerical results from physical hardware measurements."""
+    findings: list[Finding] = []
+    sim_signals: list[str] = []
+    phys_signals: list[str] = []
+
+    for bench in data.benchmarks:
+        if bench.solver:
+            lowered_solver = bench.solver.lower()
+            if lowered_solver in _KNOWN_SIMULATION_SOLVERS:
+                sim_signals.append(f"known simulation solver '{bench.solver}' in {bench.name}")
+            else:
+                sim_signals.append(f"solver field '{bench.solver}' in {bench.name}")
+        for mesh_key in ("element_type", "node_count", "element_count"):
+            if mesh_key in bench.details:
+                sim_signals.append(f"numerical mesh metadata '{mesh_key}' in {bench.name}")
+        if bench.analytical:
+            sim_signals.append(f"analytical benchmark reference in {bench.name}")
+        for pkey in _PHYSICAL_DETAIL_KEYS:
+            if pkey in bench.details:
+                phys_signals.append(f"physical test metadata '{pkey}' in {bench.name}")
+
+    if sim_signals and phys_signals:
+        inferred = EVIDENCE_HYBRID
+    elif sim_signals:
+        inferred = EVIDENCE_SIMULATED
+    elif phys_signals:
+        inferred = EVIDENCE_PHYSICAL
+    else:
+        inferred = EVIDENCE_UNKNOWN
+
+    declared_raw = data.evidence_type
+    if declared_raw is None:
+        bench_types = {b.evidence_type for b in data.benchmarks if b.evidence_type}
+        if len(bench_types) == 1:
+            declared_raw = next(iter(bench_types))
+
+    declared_norm: str | None = None
+    if declared_raw is not None:
+        low = declared_raw.strip().lower()
+        if low in ("simulated", "simulation", "numerical", "fea", "cfd"):
+            declared_norm = EVIDENCE_SIMULATED
+        elif low in ("physical", "physical_measurement", "experimental", "hardware", "test_stand"):
+            declared_norm = EVIDENCE_PHYSICAL
+        elif low == "hybrid":
+            declared_norm = EVIDENCE_HYBRID
+        else:
+            declared_norm = low
+
+    contradiction = False
+    if declared_norm is None:
+        classification = inferred
+        findings.append(
+            Finding(
+                code="MISSING_EVIDENCE_TYPE",
+                category="missing",
+                subject="evidence_classification",
+                message=(
+                    "Report does not explicitly declare 'evidence_type' "
+                    f"(inferred '{inferred}' from payload signals)."
+                ),
+            )
+        )
+    elif declared_norm not in (EVIDENCE_SIMULATED, EVIDENCE_PHYSICAL, EVIDENCE_HYBRID):
+        classification = EVIDENCE_UNKNOWN
+        contradiction = True
+        findings.append(
+            Finding(
+                code="UNKNOWN_EVIDENCE_TYPE",
+                category="failed",
+                subject="evidence_classification",
+                message=f"Unrecognized declared evidence_type: {declared_raw!r}.",
+            )
+        )
+    elif declared_norm == EVIDENCE_PHYSICAL and inferred == EVIDENCE_SIMULATED:
+        classification = EVIDENCE_UNKNOWN
+        contradiction = True
+        findings.append(
+            Finding(
+                code="CONTRADICTORY_EVIDENCE_TYPE",
+                category="failed",
+                subject="evidence_classification",
+                message=(
+                    "CONTRADICTION: Report declares 'physical_measurement', but payload "
+                    "contains numerical solver/mesh simulation signals."
+                ),
+            )
+        )
+    elif declared_norm == EVIDENCE_SIMULATED and inferred == EVIDENCE_PHYSICAL:
+        classification = EVIDENCE_UNKNOWN
+        contradiction = True
+        findings.append(
+            Finding(
+                code="CONTRADICTORY_EVIDENCE_TYPE",
+                category="failed",
+                subject="evidence_classification",
+                message=(
+                    "CONTRADICTION: Report declares 'simulated', but payload only "
+                    "contains physical hardware/sensor signals."
+                ),
+            )
+        )
+    else:
+        classification = declared_norm
+        findings.append(
+            Finding(
+                code="EVIDENCE_TYPE_VERIFIED",
+                category="passed",
+                subject="evidence_classification",
+                message=f"Declared evidence_type '{classification}' is consistent with payload signals.",
+            )
+        )
+
+    is_physical = classification == EVIDENCE_PHYSICAL
+    if classification == EVIDENCE_SIMULATED:
+        summary = (
+            "Simulated numerical result (NOT a physical hardware measurement). "
+            "Must not be presented as empirical test-stand or flight-hardware data."
+        )
+        findings.append(
+            Finding(
+                code="SIMULATION_NOT_PHYSICAL",
+                category="human_review",
+                subject="evidence_classification",
+                message=summary,
+            )
+        )
+    elif classification == EVIDENCE_PHYSICAL:
+        summary = (
+            "Physical measurement record. Human review should verify instrument "
+            "calibration, uncertainty bounds, and test setup."
+        )
+        findings.append(
+            Finding(
+                code="PHYSICAL_CALIBRATION_REVIEW",
+                category="human_review",
+                subject="evidence_classification",
+                message=summary,
+            )
+        )
+    elif classification == EVIDENCE_HYBRID:
+        summary = "Hybrid simulated + physical record. Human review should separate model vs hardware claims."
+        findings.append(
+            Finding(
+                code="HYBRID_EVIDENCE_REVIEW",
+                category="human_review",
+                subject="evidence_classification",
+                message=summary,
+            )
+        )
+    else:
+        summary = "Unable to reliably classify as simulated vs physical measurement."
+        findings.append(
+            Finding(
+                code="UNCLASSIFIED_EVIDENCE_REVIEW",
+                category="human_review",
+                subject="evidence_classification",
+                message=summary,
+            )
+        )
+
+    return (
+        EvidenceClassification(
+            classification=classification,
+            declared_type=declared_raw,
+            inferred_type=inferred,
+            is_physical_measurement=is_physical,
+            contradiction=contradiction,
+            signals=sim_signals + phys_signals,
+            summary=summary,
+        ),
+        findings,
+    )
+
+
+def verify_provenance(
+    data: NormalizedEvidenceInput,
+) -> tuple[list[ProvenanceCheck], list[Finding]]:
+    """Verify commit SHA, CI run link, timestamp, and execution environment metadata."""
+    checks: list[ProvenanceCheck] = []
+    findings: list[Finding] = []
+
+    # 1. Commit SHA
+    commit_sha = data.git.get("commit_sha")
+    if commit_sha is None or (isinstance(commit_sha, str) and not commit_sha.strip()):
+        checks.append(
+            ProvenanceCheck(
+                field="git.commit_sha",
+                status=STATUS_MISSING,
+                value=None,
+                message="Missing git commit SHA; result cannot be tied to an exact code revision.",
+            )
+        )
+        findings.append(
+            Finding(
+                code="MISSING_COMMIT_SHA",
+                category="missing",
+                subject="provenance.git.commit_sha",
+                message="Missing 40-character git commit SHA.",
+            )
+        )
+    elif isinstance(commit_sha, str) and _HEX_40_RE.match(commit_sha.strip()):
+        sha_clean = commit_sha.strip()
+        checks.append(
+            ProvenanceCheck(
+                field="git.commit_sha",
+                status=STATUS_PASS,
+                value=sha_clean,
+                message=f"Valid 40-character git commit SHA ({sha_clean[:12]}).",
+            )
+        )
+        findings.append(
+            Finding(
+                code="PROVENANCE_COMMIT_SHA",
+                category="passed",
+                subject="provenance.git.commit_sha",
+                message=f"Valid 40-character commit SHA recorded: {sha_clean}.",
+            )
+        )
+    elif isinstance(commit_sha, str) and _HEX_SHORT_RE.match(commit_sha.strip()):
+        checks.append(
+            ProvenanceCheck(
+                field="git.commit_sha",
+                status=STATUS_MISSING,
+                value=commit_sha.strip(),
+                message="Commit SHA is abbreviated; a full 40-character SHA is required for unambiguous provenance.",
+            )
+        )
+        findings.append(
+            Finding(
+                code="SHORT_COMMIT_SHA",
+                category="missing",
+                subject="provenance.git.commit_sha",
+                message=f"Abbreviated commit SHA '{commit_sha.strip()}' is ambiguous; need full 40-char SHA.",
+            )
+        )
+    else:
+        checks.append(
+            ProvenanceCheck(
+                field="git.commit_sha",
+                status=STATUS_FAIL,
+                value=commit_sha,
+                message=f"Invalid git commit SHA format: {commit_sha!r}.",
+            )
+        )
+        findings.append(
+            Finding(
+                code="CORRUPTED_COMMIT_SHA",
+                category="failed",
+                subject="provenance.git.commit_sha",
+                message=f"Invalid git commit SHA format: {commit_sha!r}.",
+            )
+        )
+
+    if data.git.get("dirty") is True:
+        findings.append(
+            Finding(
+                code="DIRTY_WORKING_TREE",
+                category="human_review",
+                subject="provenance.git.dirty",
+                message="Git working tree was marked dirty; results may include uncommitted local changes.",
+            )
+        )
+
+    # 2. CI run URL
+    run_url = data.ci.get("run_url")
+    if run_url is None or (isinstance(run_url, str) and not run_url.strip()):
+        checks.append(
+            ProvenanceCheck(
+                field="ci.run_url",
+                status=STATUS_MISSING,
+                value=None,
+                message="Missing CI run URL; execution cannot be traced to an auditable CI job.",
+            )
+        )
+        findings.append(
+            Finding(
+                code="MISSING_CI_RUN_URL",
+                category="missing",
+                subject="provenance.ci.run_url",
+                message="Missing CI run URL / execution link.",
+            )
+        )
+    elif isinstance(run_url, str):
+        parsed = urlparse(run_url.strip())
+        if parsed.scheme in ("http", "https") and bool(parsed.netloc):
+            checks.append(
+                ProvenanceCheck(
+                    field="ci.run_url",
+                    status=STATUS_PASS,
+                    value=run_url.strip(),
+                    message=f"CI run URL recorded: {run_url.strip()}",
+                )
+            )
+            findings.append(
+                Finding(
+                    code="PROVENANCE_CI_RUN_URL",
+                    category="passed",
+                    subject="provenance.ci.run_url",
+                    message=f"CI run URL recorded: {run_url.strip()}.",
+                )
+            )
+        else:
+            checks.append(
+                ProvenanceCheck(
+                    field="ci.run_url",
+                    status=STATUS_FAIL,
+                    value=run_url,
+                    message=f"Malformed CI run URL: {run_url!r}.",
+                )
+            )
+            findings.append(
+                Finding(
+                    code="CORRUPTED_CI_RUN_URL",
+                    category="failed",
+                    subject="provenance.ci.run_url",
+                    message=f"Malformed CI run URL: {run_url!r}.",
+                )
+            )
+    else:
+        checks.append(
+            ProvenanceCheck(
+                field="ci.run_url",
+                status=STATUS_FAIL,
+                value=run_url,
+                message=f"CI run URL must be a string, got {type(run_url).__name__}.",
+            )
+        )
+        findings.append(
+            Finding(
+                code="CORRUPTED_CI_RUN_URL",
+                category="failed",
+                subject="provenance.ci.run_url",
+                message=f"CI run URL must be a string, got {type(run_url).__name__}.",
+            )
+        )
+
+    # 3. Timestamp (ISO-8601 with explicit timezone / UTC)
+    raw_ts = data.generated_at_utc
+    if raw_ts is None or (isinstance(raw_ts, str) and not raw_ts.strip()):
+        checks.append(
+            ProvenanceCheck(
+                field="timestamp",
+                status=STATUS_MISSING,
+                value=None,
+                message="Missing execution timestamp (ISO-8601 UTC).",
+            )
+        )
+        findings.append(
+            Finding(
+                code="MISSING_TIMESTAMP",
+                category="missing",
+                subject="provenance.timestamp",
+                message="Missing ISO-8601 UTC execution timestamp.",
+            )
+        )
+    elif isinstance(raw_ts, str):
+        ts_clean = raw_ts.strip()
+        try:
+            parsed_dt = datetime.fromisoformat(ts_clean.replace("Z", "+00:00"))
+        except ValueError:
+            parsed_dt = None
+        if parsed_dt is None:
+            checks.append(
+                ProvenanceCheck(
+                    field="timestamp",
+                    status=STATUS_FAIL,
+                    value=raw_ts,
+                    message=f"Unparseable ISO-8601 timestamp: {raw_ts!r}.",
+                )
+            )
+            findings.append(
+                Finding(
+                    code="CORRUPTED_TIMESTAMP",
+                    category="failed",
+                    subject="provenance.timestamp",
+                    message=f"Unparseable ISO-8601 timestamp: {raw_ts!r}.",
+                )
+            )
+        elif parsed_dt.tzinfo is None:
+            checks.append(
+                ProvenanceCheck(
+                    field="timestamp",
+                    status=STATUS_FAIL,
+                    value=raw_ts,
+                    message=f"Timestamp '{raw_ts}' is missing timezone / UTC offset.",
+                )
+            )
+            findings.append(
+                Finding(
+                    code="AMBIGUOUS_TIMESTAMP_TIMEZONE",
+                    category="failed",
+                    subject="provenance.timestamp",
+                    message=f"Timestamp '{raw_ts}' lacks timezone/UTC offset.",
+                )
+            )
+        else:
+            checks.append(
+                ProvenanceCheck(
+                    field="timestamp",
+                    status=STATUS_PASS,
+                    value=ts_clean,
+                    message=f"Valid timezone-aware timestamp recorded: {ts_clean}.",
+                )
+            )
+            findings.append(
+                Finding(
+                    code="PROVENANCE_TIMESTAMP",
+                    category="passed",
+                    subject="provenance.timestamp",
+                    message=f"Valid UTC/timezone-aware timestamp recorded: {ts_clean}.",
+                )
+            )
+    else:
+        checks.append(
+            ProvenanceCheck(
+                field="timestamp",
+                status=STATUS_FAIL,
+                value=raw_ts,
+                message=f"Timestamp must be an ISO-8601 string, got {type(raw_ts).__name__}.",
+            )
+        )
+        findings.append(
+            Finding(
+                code="CORRUPTED_TIMESTAMP",
+                category="failed",
+                subject="provenance.timestamp",
+                message=f"Timestamp must be a string, got {type(raw_ts).__name__}.",
+            )
+        )
+
+    # 4. Execution environment (host OS/runtime + solver version)
+    host_missing: list[str] = []
+    for env_key in ("os", "machine", "python_version"):
+        val = data.environment.get(env_key)
+        if not isinstance(val, str) or not val.strip():
+            host_missing.append(env_key)
+
+    if not host_missing:
+        env_summary = (
+            f"{data.environment['os']} ({data.environment['machine']}), "
+            f"Python {data.environment['python_version']}"
+        )
+        checks.append(
+            ProvenanceCheck(
+                field="environment.host",
+                status=STATUS_PASS,
+                value=env_summary,
+                message=f"Host execution environment recorded: {env_summary}.",
+            )
+        )
+        findings.append(
+            Finding(
+                code="PROVENANCE_HOST_ENVIRONMENT",
+                category="passed",
+                subject="provenance.environment.host",
+                message=f"Host execution environment recorded: {env_summary}.",
+            )
+        )
+    else:
+        checks.append(
+            ProvenanceCheck(
+                field="environment.host",
+                status=STATUS_MISSING,
+                value=None,
+                message=f"Missing host execution environment fields: {', '.join(host_missing)}.",
+            )
+        )
+        findings.append(
+            Finding(
+                code="MISSING_HOST_ENVIRONMENT",
+                category="missing",
+                subject="provenance.environment.host",
+                message=f"Missing host execution environment metadata: {', '.join(host_missing)}.",
+            )
+        )
+
+    solvers_recorded = [
+        f"{b.solver} {b.solver_version}"
+        for b in data.benchmarks
+        if b.solver and b.solver_version
+    ]
+    if solvers_recorded:
+        summary_str = ", ".join(sorted(set(solvers_recorded)))
+        checks.append(
+            ProvenanceCheck(
+                field="environment.solver",
+                status=STATUS_PASS,
+                value=summary_str,
+                message=f"Solver and version recorded: {summary_str}.",
+            )
+        )
+        findings.append(
+            Finding(
+                code="PROVENANCE_SOLVER_VERSION",
+                category="passed",
+                subject="provenance.environment.solver",
+                message=f"Solver and version recorded: {summary_str}.",
+            )
+        )
+    else:
+        checks.append(
+            ProvenanceCheck(
+                field="environment.solver",
+                status=STATUS_MISSING,
+                value=None,
+                message="Missing solver name and/or solver version.",
+            )
+        )
+        findings.append(
+            Finding(
+                code="MISSING_SOLVER_VERSION",
+                category="missing",
+                subject="provenance.environment.solver",
+                message="Missing solver name and/or solver version metadata.",
+            )
+        )
+
+    return checks, findings
+
+
+def _compute_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def verify_artifacts(
+    data: NormalizedEvidenceInput,
+    *,
+    artifacts_dir: str | Path | None = None,
+) -> tuple[list[ArtifactAuditEntry], list[Finding]]:
+    """Audit artifact manifests, SHA-256 integrity, and unavailable/ephemeral source paths."""
+    entries: list[ArtifactAuditEntry] = []
+    findings: list[Finding] = []
+    base_dir = Path(artifacts_dir).resolve() if artifacts_dir is not None else None
+
+    if data.artifacts:
+        for item in data.artifacts:
+            bench = str(item.get("benchmark") or "unknown")
+            role = str(item.get("role") or "artifact")
+            rel_path_raw = item.get("path")
+            sha_raw = item.get("sha256")
+            size_raw = item.get("size_bytes")
+
+            if not isinstance(rel_path_raw, str) or not rel_path_raw.strip():
+                entries.append(
+                    ArtifactAuditEntry(
+                        benchmark=bench,
+                        role=role,
+                        path=str(rel_path_raw),
+                        status=STATUS_FAIL,
+                        message="Artifact entry is missing a valid path.",
+                    )
+                )
+                findings.append(
+                    Finding(
+                        code="CORRUPTED_ARTIFACT_ENTRY",
+                        category="failed",
+                        subject=f"artifacts.{bench}.{role}",
+                        message="Artifact manifest entry has a missing or non-string path.",
+                    )
+                )
+                continue
+
+            rel_path = rel_path_raw.strip()
+            if not isinstance(sha_raw, str) or not _SHA256_RE.match(sha_raw.strip()):
+                entries.append(
+                    ArtifactAuditEntry(
+                        benchmark=bench,
+                        role=role,
+                        path=rel_path,
+                        status=STATUS_FAIL,
+                        expected_sha256=str(sha_raw) if sha_raw is not None else None,
+                        message=f"Invalid SHA-256 digest format for '{rel_path}'.",
+                    )
+                )
+                findings.append(
+                    Finding(
+                        code="CORRUPTED_ARTIFACT_SHA256",
+                        category="failed",
+                        subject=f"artifacts.{bench}.{role}",
+                        message=f"Artifact '{rel_path}' has an invalid SHA-256 digest: {sha_raw!r}.",
+                    )
+                )
+                continue
+
+            expected_sha = sha_raw.strip().lower()
+
+            if base_dir is None:
+                entries.append(
+                    ArtifactAuditEntry(
+                        benchmark=bench,
+                        role=role,
+                        path=rel_path,
+                        status=STATUS_UNVERIFIED,
+                        expected_sha256=expected_sha,
+                        message="SHA-256 recorded in manifest, but local artifact directory was not supplied for byte-level verification.",
+                    )
+                )
+                findings.append(
+                    Finding(
+                        code="ARTIFACT_NOT_LOCALLY_VERIFIED",
+                        category="missing",
+                        subject=f"artifacts.{bench}.{role}",
+                        message=(
+                            f"Artifact '{rel_path}' declares SHA-256 {expected_sha[:12]}..., "
+                            "but --artifacts-dir was not provided to verify file bytes on disk."
+                        ),
+                    )
+                )
+                continue
+
+            # Guard against absolute paths or path traversal escaping base_dir
+            candidate_rel = Path(rel_path)
+            if candidate_rel.is_absolute():
+                entries.append(
+                    ArtifactAuditEntry(
+                        benchmark=bench,
+                        role=role,
+                        path=rel_path,
+                        status=STATUS_FAIL,
+                        expected_sha256=expected_sha,
+                        message="Absolute artifact paths are rejected during local verification.",
+                    )
+                )
+                findings.append(
+                    Finding(
+                        code="UNSAFE_ARTIFACT_PATH",
+                        category="failed",
+                        subject=f"artifacts.{bench}.{role}",
+                        message=f"Rejected absolute artifact path '{rel_path}'.",
+                    )
+                )
+                continue
+
+            resolved = (base_dir / candidate_rel).resolve()
+            try:
+                resolved.relative_to(base_dir)
+            except ValueError:
+                entries.append(
+                    ArtifactAuditEntry(
+                        benchmark=bench,
+                        role=role,
+                        path=rel_path,
+                        status=STATUS_FAIL,
+                        expected_sha256=expected_sha,
+                        message="Path traversal outside artifacts directory is rejected.",
+                    )
+                )
+                findings.append(
+                    Finding(
+                        code="UNSAFE_ARTIFACT_PATH",
+                        category="failed",
+                        subject=f"artifacts.{bench}.{role}",
+                        message=f"Rejected path traversal in artifact path '{rel_path}'.",
+                    )
+                )
+                continue
+
+            if not resolved.is_file():
+                entries.append(
+                    ArtifactAuditEntry(
+                        benchmark=bench,
+                        role=role,
+                        path=rel_path,
+                        status=STATUS_MISSING,
+                        expected_sha256=expected_sha,
+                        message=f"Artifact file not found at '{resolved}'.",
+                    )
+                )
+                findings.append(
+                    Finding(
+                        code="UNAVAILABLE_ARTIFACT_FILE",
+                        category="missing",
+                        subject=f"artifacts.{bench}.{role}",
+                        message=f"Declared artifact '{rel_path}' is missing from artifacts directory.",
+                    )
+                )
+                continue
+
+            if size_raw is not None:
+                actual_size = resolved.stat().st_size
+                if isinstance(size_raw, bool) or not isinstance(size_raw, int) or actual_size != size_raw:
+                    entries.append(
+                        ArtifactAuditEntry(
+                            benchmark=bench,
+                            role=role,
+                            path=rel_path,
+                            status=STATUS_FAIL,
+                            expected_sha256=expected_sha,
+                            message=f"Size mismatch: expected {size_raw} bytes, found {actual_size} bytes.",
+                        )
+                    )
+                    findings.append(
+                        Finding(
+                            code="ARTIFACT_SIZE_MISMATCH",
+                            category="failed",
+                            subject=f"artifacts.{bench}.{role}",
+                            message=(
+                                f"Artifact '{rel_path}' size mismatch: expected {size_raw} bytes, "
+                                f"found {actual_size} bytes."
+                            ),
+                        )
+                    )
+                    continue
+
+            actual_sha = _compute_sha256(resolved)
+            if actual_sha != expected_sha:
+                entries.append(
+                    ArtifactAuditEntry(
+                        benchmark=bench,
+                        role=role,
+                        path=rel_path,
+                        status=STATUS_FAIL,
+                        expected_sha256=expected_sha,
+                        actual_sha256=actual_sha,
+                        message=f"SHA-256 mismatch: expected {expected_sha[:12]}..., got {actual_sha[:12]}...",
+                    )
+                )
+                findings.append(
+                    Finding(
+                        code="ARTIFACT_SHA256_MISMATCH",
+                        category="failed",
+                        subject=f"artifacts.{bench}.{role}",
+                        message=(
+                            f"Artifact '{rel_path}' failed SHA-256 integrity check "
+                            f"(expected {expected_sha[:12]}..., actual {actual_sha[:12]}...)."
+                        ),
+                    )
+                )
+            else:
+                entries.append(
+                    ArtifactAuditEntry(
+                        benchmark=bench,
+                        role=role,
+                        path=rel_path,
+                        status=STATUS_PASS,
+                        expected_sha256=expected_sha,
+                        actual_sha256=actual_sha,
+                        message=f"SHA-256 verified ({actual_sha[:12]}...).",
+                    )
+                )
+                findings.append(
+                    Finding(
+                        code="ARTIFACT_SHA256_VERIFIED",
+                        category="passed",
+                        subject=f"artifacts.{bench}.{role}",
+                        message=f"Verified artifact '{rel_path}' SHA-256 ({actual_sha[:12]}...).",
+                    )
+                )
+    else:
+        findings.append(
+            Finding(
+                code="MISSING_ARTIFACT_MANIFEST",
+                category="missing",
+                subject="artifacts",
+                message="Report contains no artifact manifest or SHA-256 file integrity hashes.",
+            )
+        )
+        # Inspect raw source file references inside benchmark details
+        for bench in data.benchmarks:
+            for key in _SOURCE_PATH_KEYS:
+                raw_ref = bench.details.get(key)
+                if not isinstance(raw_ref, str) or not raw_ref.strip():
+                    continue
+                ref_path = raw_ref.strip()
+                if is_ephemeral_path(ref_path):
+                    entries.append(
+                        ArtifactAuditEntry(
+                            benchmark=bench.name,
+                            role=key,
+                            path=ref_path,
+                            status=STATUS_MISSING,
+                            message="Points to an ephemeral CI/temp path with no SHA-256 hash or persisted artifact.",
+                        )
+                    )
+                    findings.append(
+                        Finding(
+                            code="EPHEMERAL_SOURCE_ARTIFACT",
+                            category="missing",
+                            subject=f"{bench.name}.{key}",
+                            message=(
+                                f"Source artifact '{key}' points to unavailable ephemeral path "
+                                f"'{ref_path}' with no SHA-256 integrity hash."
+                            ),
+                        )
+                    )
+                else:
+                    entries.append(
+                        ArtifactAuditEntry(
+                            benchmark=bench.name,
+                            role=key,
+                            path=ref_path,
+                            status=STATUS_MISSING,
+                            message="Referenced without SHA-256 hash or persisted artifact manifest.",
+                        )
+                    )
+                    findings.append(
+                        Finding(
+                            code="UNHASHED_SOURCE_ARTIFACT",
+                            category="missing",
+                            subject=f"{bench.name}.{key}",
+                            message=(
+                                f"Source artifact '{key}' ('{ref_path}') is referenced without "
+                                "a SHA-256 hash or verified local file."
+                            ),
+                        )
+                    )
+
+    return entries, findings

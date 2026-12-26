@@ -1,0 +1,30 @@
+{
+  "benchmark": "fea_cantilever_beam",
+  "solver": "calculix",
+  "ok": true,
+  "measured": {
+    "tip_deflection_mm": 1.5157402857142857
+  },
+  "analytical": {
+    "tip_deflection_mm": 1.5267809523809523
+  },
+  "relative_error": {
+    "tip_deflection_mm": 0.007231336394031659
+  },
+  "tolerance": {
+    "tip_deflection_mm": 0.05
+  },
+  "details": {
+    "solver_version": "2.21",
+    "executable": "/usr/bin/ccx",
+    "element_type": "C3D20R",
+    "node_count": 321,
+    "element_count": 40,
+    "euler_bernoulli_deflection_mm": 1.5238095238095237,
+    "shear_deflection_mm": 0.0029714285714285715,
+    "runtime_seconds": 0.0199,
+    "inp_path": "/home/runner/work/_temp/cad-phase5/fea_cantilever_beam/cantilever_beam.inp",
+    "dat_path": "/home/runner/work/_temp/cad-phase5/fea_cantilever_beam/cantilever_beam.dat",
+    "violations": []
+  }
+}

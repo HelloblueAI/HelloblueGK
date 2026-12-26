@@ -1,0 +1,67 @@
+name: Guardian Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, develop, production-deployment]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guardian-tests:
+    name: Guardian Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Run GK Guardian test suite (fail on skip)
+        env:
+          PYTHONPATH: Guardian/src
+        run: |
+          python3 - <<'PY'
+          import sys
+          import unittest
+
+          suite = unittest.defaultTestLoader.discover("Guardian/tests")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          print(
+              f"ran={result.testsRun} failures={len(result.failures)} "
+              f"errors={len(result.errors)} skipped={len(result.skipped)}"
+          )
+          if result.skipped:
+              for test, reason in result.skipped:
+                  print(f"skipped: {test}: {reason}")
+              sys.exit("Guardian tests were skipped.")
+          if result.testsRun == 0 or not result.wasSuccessful():
+              sys.exit(1)
+          PY
+
+      - name: Run cantilever beam demo verification smoke check
+        env:
+          PYTHONPATH: Guardian/src
+        run: |
+          set +e
+          python3 -m gk_guardian verify             Guardian/examples/cantilever_beam_phase5_ci.json             --json-out "$RUNNER_TEMP/cantilever-guardian.json"             --md-out "$RUNNER_TEMP/cantilever-guardian.md"
+          rc=$?
+          set -e
+          echo "Guardian CLI exit code: $rc"
+          if [ "$rc" -ne 2 ]; then
+            echo "Expected exit code 2 (INCOMPLETE_EVIDENCE) for raw Phase 5 cantilever beam JSON, got $rc"
+            exit 1
+          fi
+          diff -u Guardian/examples/cantilever_beam_guardian_report.md "$RUNNER_TEMP/cantilever-guardian.md"
+          echo "GUARDIAN_PHASE1_DEMO_PASSED"
