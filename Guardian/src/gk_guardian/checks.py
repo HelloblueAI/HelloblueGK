@@ -403,6 +403,26 @@ def _verify_direct_error_metric(
     return metric, findings, metric_passed
 
 
+def _verify_direct_error_metrics(
+    benchmark: NormalizedBenchmark,
+    findings: list[Finding],
+    metric_results: list[MetricVerification],
+) -> tuple[set[str], bool]:
+    """Verify every direct error metric; return the keys it consumed and whether all passed."""
+    pairs = _direct_error_metric_pairs(benchmark)
+    consumed = set(pairs) | set(pairs.values())
+    all_passed = True
+    for stem, error_key in sorted(pairs.items()):
+        metric, direct_findings, direct_passed = _verify_direct_error_metric(
+            benchmark, stem, error_key
+        )
+        findings.extend(direct_findings)
+        metric_results.append(metric)
+        if not direct_passed:
+            all_passed = False
+    return consumed, all_passed
+
+
 def verify_benchmark(
     benchmark: NormalizedBenchmark,
 ) -> tuple[BenchmarkVerification, list[Finding]]:
@@ -431,17 +451,11 @@ def verify_benchmark(
             )
         )
 
-    direct_error_pairs = _direct_error_metric_pairs(benchmark)
-    direct_error_keys = set(direct_error_pairs) | set(direct_error_pairs.values())
-
-    for stem, error_key in sorted(direct_error_pairs.items()):
-        metric, direct_findings, direct_passed = _verify_direct_error_metric(
-            benchmark, stem, error_key
-        )
-        findings.extend(direct_findings)
-        metric_results.append(metric)
-        if not direct_passed:
-            independent_ok = False
+    direct_error_keys, direct_ok = _verify_direct_error_metrics(
+        benchmark, findings, metric_results
+    )
+    if not direct_ok:
+        independent_ok = False
 
     for key in all_keys:
         if key in direct_error_keys:
