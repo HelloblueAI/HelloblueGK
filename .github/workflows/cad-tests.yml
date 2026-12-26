@@ -30,10 +30,10 @@ jobs:
 
       # Pillow is pinned to an upstream git commit and builds from source, which
       # needs the zlib and JPEG headers. CadQuery/OCP links against libGL at import.
-      - name: Install system libraries for Pillow and CadQuery, plus Gmsh and CalculiX
+      - name: Install system libraries for Pillow and CadQuery, plus Gmsh, CalculiX, OpenFOAM, and ParaView
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends zlib1g-dev libjpeg-dev libgl1 gmsh calculix-ccx
+          sudo apt-get install -y --no-install-recommends zlib1g-dev libjpeg-dev libgl1 gmsh calculix-ccx openfoam paraview python3-paraview
 
       - name: Install uv
         run: python -m pip install uv==0.13.8
@@ -86,3 +86,11 @@ jobs:
 
       - name: Run Phase 3 Gmsh and CalculiX smoke check
         run: uv run --frozen --extra cad python -m hellobluegk_cad phase3-smoke --output "$RUNNER_TEMP/cad-phase3"
+
+      - name: Detect OpenFOAM and ParaView
+        run: |
+          uv run --frozen --extra cad python -m hellobluegk_cad openfoam-detect
+          uv run --frozen --extra cad python -m hellobluegk_cad paraview-detect
+
+      - name: Run Phase 4 OpenFOAM and ParaView smoke check
+        run: uv run --frozen --extra cad python -m hellobluegk_cad phase4-smoke --output "$RUNNER_TEMP/cad-phase4"

@@ -1,4 +1,4 @@
-"""CLI for optional CadQuery detection, calibration, mesh validation, FreeCAD interop, and Gmsh/CalculiX."""
+"""CLI for optional CadQuery detection, calibration, mesh validation, FreeCAD interop, Gmsh/CalculiX, and OpenFOAM/ParaView."""
 
 from __future__ import annotations
 
@@ -16,16 +16,12 @@ from .detect import detect_cadquery
 from .errors import CadError
 from .freecad_interop import (
     DEFAULT_CONVERT_TIMEOUT_SECONDS,
+    DEFAULT_DETECT_TIMEOUT_SECONDS as DEFAULT_FREECAD_DETECT_TIMEOUT_SECONDS,
     convert_with_freecad_safe,
     detect_freecad,
 )
-from .freecad_interop import (
-    DEFAULT_DETECT_TIMEOUT_SECONDS as DEFAULT_FREECAD_DETECT_TIMEOUT_SECONDS,
-)
 from .gmsh_mesh import (
     DEFAULT_DETECT_TIMEOUT_SECONDS as DEFAULT_GMSH_DETECT_TIMEOUT_SECONDS,
-)
-from .gmsh_mesh import (
     DEFAULT_MESH_TIMEOUT_SECONDS,
     detect_gmsh,
     generate_mesh_safe,
@@ -35,7 +31,21 @@ from .mesh_validation import (
     DEFAULT_VOLUME_TOLERANCE_MM3,
     validate_stl_mesh_safe,
 )
+from .openfoam_cfd import (
+    DEFAULT_DETECT_TIMEOUT_SECONDS as DEFAULT_OPENFOAM_DETECT_TIMEOUT_SECONDS,
+    DEFAULT_SOLVE_TIMEOUT_SECONDS as DEFAULT_OPENFOAM_SOLVE_TIMEOUT_SECONDS,
+    detect_openfoam,
+    run_openfoam_smoke_safe,
+)
+from .paraview_viz import (
+    DEFAULT_DETECT_TIMEOUT_SECONDS as DEFAULT_PARAVIEW_DETECT_TIMEOUT_SECONDS,
+    DEFAULT_INSPECT_TIMEOUT_SECONDS as DEFAULT_PARAVIEW_INSPECT_TIMEOUT_SECONDS,
+    detect_paraview,
+    inspect_with_paraview_safe,
+    run_paraview_smoke_safe,
+)
 from .phase3 import run_phase3_smoke_safe
+from .phase4 import run_phase4_smoke_safe
 from .pipeline import run_calibration_cube_safe
 from .units import convert_length, convert_volume
 
@@ -48,7 +58,10 @@ def _print(payload: dict) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Optional CadQuery calibration, mesh validation, FreeCAD, Gmsh, and CalculiX tools. Not a performance solver."
+        description=(
+            "Optional CadQuery calibration, mesh validation, FreeCAD, Gmsh, "
+            "CalculiX, OpenFOAM, and ParaView tools. Not a performance solver."
+        )
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -120,8 +133,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Conversion timeout in seconds.",
     )
 
-
-    gmsh_detect = sub.add_parser("gmsh-detect", help="Report whether the Gmsh mesh generator CLI is available.")
+    gmsh_detect = sub.add_parser(
+        "gmsh-detect", help="Report whether the Gmsh mesh generator CLI is available."
+    )
     gmsh_detect.add_argument("--executable", help="Optional explicit Gmsh CLI path.")
     gmsh_detect.add_argument(
         "--timeout",
@@ -152,7 +166,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Mesh generation timeout in seconds.",
     )
 
-    ccx_detect = sub.add_parser("calculix-detect", help="Report whether the CalculiX solver (ccx) is available.")
+    ccx_detect = sub.add_parser(
+        "calculix-detect", help="Report whether the CalculiX solver (ccx) is available."
+    )
     ccx_detect.add_argument("--executable", help="Optional explicit CalculiX solver path.")
     ccx_detect.add_argument(
         "--timeout",
@@ -161,7 +177,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Version check timeout in seconds.",
     )
 
-    ccx_solve = sub.add_parser("calculix-solve", help="Run CalculiX on an .inp deck and check its outputs.")
+    ccx_solve = sub.add_parser(
+        "calculix-solve", help="Run CalculiX on an .inp deck and check its outputs."
+    )
     ccx_solve.add_argument("input_path", help="CalculiX input deck (.inp).")
     ccx_solve.add_argument("--output", help="Directory for the copied deck and solver outputs.")
     ccx_solve.add_argument("--executable", help="Optional explicit CalculiX solver path.")
@@ -190,6 +208,80 @@ def main(argv: list[str] | None = None) -> int:
         help="Detect Gmsh and CalculiX, mesh the calibration cube, and run the CalculiX smoke deck.",
     )
     phase3.add_argument("--output", help="Output directory for Phase 3 smoke artifacts.")
+
+    of_detect = sub.add_parser(
+        "openfoam-detect",
+        help="Report whether OpenFOAM (blockMesh and icoFoam) is available.",
+    )
+    of_detect.add_argument("--blockmesh", help="Optional explicit blockMesh path.")
+    of_detect.add_argument("--icofoam", help="Optional explicit icoFoam path.")
+    of_detect.add_argument("--project-dir", help="Optional explicit WM_PROJECT_DIR path.")
+    of_detect.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_OPENFOAM_DETECT_TIMEOUT_SECONDS,
+        help="Version check timeout in seconds.",
+    )
+
+    of_smoke = sub.add_parser(
+        "openfoam-smoke",
+        help="Generate and solve the built-in minimal cavity case with blockMesh and icoFoam.",
+    )
+    of_smoke.add_argument("--output", help="Output directory for the OpenFOAM smoke case.")
+    of_smoke.add_argument("--blockmesh", help="Optional explicit blockMesh path.")
+    of_smoke.add_argument("--icofoam", help="Optional explicit icoFoam path.")
+    of_smoke.add_argument("--project-dir", help="Optional explicit WM_PROJECT_DIR path.")
+    of_smoke.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_OPENFOAM_SOLVE_TIMEOUT_SECONDS,
+        help="Solver timeout in seconds.",
+    )
+
+    pv_detect = sub.add_parser(
+        "paraview-detect",
+        help="Report whether ParaView headless scripting (pvpython/pvbatch) is available.",
+    )
+    pv_detect.add_argument("--pvpython", help="Optional explicit pvpython/pvbatch path.")
+    pv_detect.add_argument("--paraview", help="Optional explicit paraview GUI binary path.")
+    pv_detect.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_PARAVIEW_DETECT_TIMEOUT_SECONDS,
+        help="Version check timeout in seconds.",
+    )
+
+    pv_inspect = sub.add_parser(
+        "paraview-inspect",
+        help="Inspect an STL, OpenFOAM (.foam), or VTK dataset headlessly with ParaView.",
+    )
+    pv_inspect.add_argument("input_path", help="Dataset path (.stl, .foam, .vtk, .vtu, .vtp, or case dir).")
+    pv_inspect.add_argument("--pvpython", help="Optional explicit pvpython/pvbatch path.")
+    pv_inspect.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_PARAVIEW_INSPECT_TIMEOUT_SECONDS,
+        help="Inspection timeout in seconds.",
+    )
+
+    pv_smoke = sub.add_parser(
+        "paraview-smoke",
+        help="Run a headless ParaView pipeline smoke check on a dataset or built-in Box source.",
+    )
+    pv_smoke.add_argument("--input", dest="input_path", help="Optional dataset path to inspect.")
+    pv_smoke.add_argument("--pvpython", help="Optional explicit pvpython/pvbatch path.")
+    pv_smoke.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_PARAVIEW_INSPECT_TIMEOUT_SECONDS,
+        help="Smoke check timeout in seconds.",
+    )
+
+    phase4 = sub.add_parser(
+        "phase4-smoke",
+        help="Detect OpenFOAM and ParaView, solve the cavity smoke case, and inspect it headlessly.",
+    )
+    phase4.add_argument("--output", help="Output directory for Phase 4 smoke artifacts.")
 
     args = parser.parse_args(argv)
 
@@ -253,6 +345,51 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.command == "phase3-smoke":
         return _print(run_phase3_smoke_safe(args.output))
+    if args.command == "openfoam-detect":
+        return _print(
+            detect_openfoam(
+                args.blockmesh,
+                args.icofoam,
+                project_dir=args.project_dir,
+                timeout_seconds=args.timeout,
+            )
+        )
+    if args.command == "openfoam-smoke":
+        return _print(
+            run_openfoam_smoke_safe(
+                args.output,
+                blockmesh_executable=args.blockmesh,
+                icofoam_executable=args.icofoam,
+                project_dir=args.project_dir,
+                timeout_seconds=args.timeout,
+            )
+        )
+    if args.command == "paraview-detect":
+        return _print(
+            detect_paraview(
+                args.pvpython,
+                args.paraview,
+                timeout_seconds=args.timeout,
+            )
+        )
+    if args.command == "paraview-inspect":
+        return _print(
+            inspect_with_paraview_safe(
+                args.input_path,
+                pvpython_executable=args.pvpython,
+                timeout_seconds=args.timeout,
+            )
+        )
+    if args.command == "paraview-smoke":
+        return _print(
+            run_paraview_smoke_safe(
+                args.input_path,
+                pvpython_executable=args.pvpython,
+                timeout_seconds=args.timeout,
+            )
+        )
+    if args.command == "phase4-smoke":
+        return _print(run_phase4_smoke_safe(args.output))
     try:
         if args.kind == "length":
             converted = convert_length(args.value, args.source, args.target)
