@@ -77,6 +77,22 @@ printf '%s\n' '[project]' 'name = "demo"' 'version = "0.1.0"' >"$pyproject_dir/p
 assert_rc "pip-audit pyproject without lock fails closed" 1 \
   python3 "$SCRIPT_DIR/pip_audit_scan.py" --repo "$pyproject_dir" --output "$out"
 
+echo "=== pip-audit: workflow output path must not steal scanner JSON ==="
+if command -v pip-audit >/dev/null 2>&1; then
+  stolen="$TMP/stolen-pip-audit.json"
+  printf '%s\n' 'urllib3==1.26.2' >"$manifest_dir/requirements-ci.txt"
+  assert_rc "pip-audit still parses JSON when PIP_AUDIT_OUTPUT is set" 1 \
+    env TMPDIR=/tmp PIP_AUDIT_OUTPUT="$stolen" \
+    python3 "$SCRIPT_DIR/pip_audit_scan.py" --repo "$manifest_dir" --output "$out"
+  if grep -q 'findings' "$out" && grep -q 'id' "$out"; then
+    pass "pip-audit report survives PIP_AUDIT_OUTPUT collision"
+  else
+    fail "pip-audit report survives PIP_AUDIT_OUTPUT collision"
+  fi
+else
+  echo "SKIP pip-audit output collision (pip-audit not installed)"
+fi
+
 echo "=== pip-audit: scanner error is not a clean report ==="
 fake_pip_dir="$TMP/fake-pip-audit"
 mkdir -p "$fake_pip_dir"
@@ -107,6 +123,35 @@ assert "local-app" not in reqs
 print("uv.lock filter ok")
 PY
 pass "uv.lock skips editable local packages"
+
+
+echo "=== pip-audit: uv.lock keeps git pins as direct references ==="
+python3 - <<'PY' "$SCRIPT_DIR/pip_audit_scan.py" "$TMP"
+import importlib.util
+import sys
+from pathlib import Path
+
+script = Path(sys.argv[1])
+lock = Path(sys.argv[2]) / "uv-git.lock"
+lock.write_text(
+    '[[package]]\nname = "local-app"\nversion = "0.1.0"\nsource = { editable = "." }\n\n'
+    '[[package]]\nname = "matplotlib"\nversion = "3.11.2"\nsource = { registry = "https://pypi.org/simple" }\n\n'
+    '[[package]]\nname = "pillow"\nversion = "13.1.0.dev0"\n'
+    'source = { git = "https://github.com/python-pillow/Pillow.git?rev=f1d7ae17507a9131ee5f7599dd045a6ef4d40e08#f1d7ae17507a9131ee5f7599dd045a6ef4d40e08" }\n',
+    encoding="utf-8",
+)
+spec = importlib.util.spec_from_file_location("pip_audit_scan", script)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+reqs = mod.requirements_from_uv_lock(lock).read_text(encoding="utf-8")
+assert "matplotlib==3.11.2" in reqs
+assert "local-app" not in reqs
+assert "pillow @ git+https://github.com/python-pillow/Pillow.git@f1d7ae17507a9131ee5f7599dd045a6ef4d40e08" in reqs
+assert "pillow==13.1.0.dev0" not in reqs
+assert mod._git_requirement("pillow", 'source = { editable = "." }') is None
+print("uv.lock git pin ok")
+PY
+pass "uv.lock keeps git pins so pip-audit does not re-resolve PyPI"
 
 echo "=== banned-api audit fixtures ==="
 assert_rc "banned-api clean temp repo" 0 \

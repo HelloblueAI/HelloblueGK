@@ -95,6 +95,18 @@ cd PlasticityDemo
 dotnet run
 ```
 
+### CadQuery sidecar (optional)
+
+CadQuery is **optional**. It checks a 50 mm calibration cube. It does not
+replace the nozzle solver or the Blender visualization. Setup:
+[Docs/Technical/CAD_INTEGRATION.md](Docs/Technical/CAD_INTEGRATION.md).
+
+```bash
+uv venv .venv
+uv sync --extra cad
+.venv/bin/python -m hellobluegk_cad calibrate --output Cad/output
+```
+
 ## Environment variables (local)
 
 | Variable | Purpose |

@@ -22,6 +22,7 @@ Technical documentation, installation, limitations, and validation reports.
 - `TECHNICAL_LIMITATIONS_AND_ROADMAP.md` - Known limitations and future development roadmap
 - `TESTING_LOCALLY.md` - Reproduce the CI checks on your own machine before pushing
 - `VALIDATION_AND_BENCHMARKS.md` - Performance validation results and benchmark data
+- `CAD_INTEGRATION.md` - Optional CadQuery sidecar, calibration cube, and MCP connectivity notes
 
 ### 📁 Deployment/
 Deployment guides and operational checklists, including [`DEPLOY_TO_RENDER.md`](Deployment/DEPLOY_TO_RENDER.md).

@@ -26,6 +26,12 @@ Scripts for integrating with external tools and platforms.
 python Scripts/Integration/open_in_plasticity.py
 ```
 
+## Optional CAD sidecar
+
+CadQuery tools live in [`Cad/`](../Cad/README.md), not in this scripts directory.
+They are optional and currently limited to a 50 mm calibration cube. See
+[`Docs/Technical/CAD_INTEGRATION.md`](../Docs/Technical/CAD_INTEGRATION.md).
+
 ## Requirements
 
 Most scripts require Python 3.9+ and may have additional dependencies. Check individual script headers for specific requirements.

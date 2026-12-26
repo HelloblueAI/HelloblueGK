@@ -54,6 +54,28 @@ def _extract_json_blob(stdout: str, stderr: str) -> str:
     return ""
 
 
+
+def _git_requirement(name: str, source: str) -> str | None:
+    """Turn a uv.lock git source into a PEP 508 direct reference."""
+    marker = 'git = "'
+    start = source.find(marker)
+    if start < 0:
+        return None
+    start += len(marker)
+    end = source.find('"', start)
+    if end < 0:
+        return None
+    spec = source[start:end]
+    url, _, fragment = spec.partition("#")
+    base, _, query = url.partition("?")
+    rev = fragment
+    if not rev and query.startswith("rev="):
+        rev = query.split("=", 1)[1]
+    if not base or not rev:
+        return None
+    return f"{name} @ git+{base}@{rev}"
+
+
 def requirements_from_uv_lock(lock_path: Path) -> Path:
     """Write pinned name==version lines from a uv.lock file.
 
@@ -71,9 +93,14 @@ def requirements_from_uv_lock(lock_path: Path) -> Path:
         if not name or not version:
             return
         # Local, editable, and virtual projects are not published distributions.
-        if "registry" not in source:
+        if "registry" in source:
+            packages.append(f"{name}=={version}")
             return
-        packages.append(f"{name}=={version}")
+        # A git pin is the resolved source. Omitting it lets pip-audit resolve the
+        # same package name from PyPI, which can reintroduce a vulnerable release.
+        git_requirement = _git_requirement(name, source)
+        if git_requirement:
+            packages.append(git_requirement)
 
     for line in lock_path.read_text(encoding="utf-8").splitlines():
         if line.startswith("[[package]]"):
@@ -107,9 +134,13 @@ def audit_target(manifest: Path) -> Path:
 
 def run_pip_audit(manifest: Path) -> tuple[str, list[dict]]:
     target = audit_target(manifest)
-    cmd = ["pip-audit", "-r", str(target), "--format", "json"]
+    cmd = ["pip-audit", "-r", str(target), "--format", "json", "--progress-spinner", "off"]
     env = os.environ.copy()
     env.setdefault("TMPDIR", "/tmp")
+    # The workflow sets PIP_AUDIT_OUTPUT for this wrapper's report path.
+    # pip-audit treats the same variable as its own --output destination, which
+    # sends the JSON report to that file and leaves stdout empty.
+    env["PIP_AUDIT_OUTPUT"] = "stdout"
     proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
     if proc.returncode not in (0, 1):
         raise RuntimeError(
