@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from .calculix_solver import (
     DEFAULT_SOLVE_TIMEOUT_SECONDS,
@@ -50,6 +51,12 @@ from .phase5 import (
     run_cfd_benchmarks_safe,
     run_fea_benchmarks_safe,
     run_phase5_benchmarks_safe,
+)
+from .phase5_evidence import (
+    audit_phase5_evidence,
+    build_phase5_evidence_bundle,
+    verify_artifact_manifest,
+    write_phase5_evidence_outputs,
 )
 from .pipeline import run_calibration_cube_safe
 from .units import convert_length, convert_volume
@@ -333,6 +340,36 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_OPENFOAM_SOLVE_TIMEOUT_SECONDS,
         help="Solver timeout in seconds.",
     )
+    phase5.add_argument(
+        "--evidence-json",
+        help="Optional path to write the Phase 5.1 provenance and evidence JSON bundle.",
+    )
+    phase5.add_argument(
+        "--report-md",
+        help="Optional path to write the Phase 5.1 public Markdown benchmark report.",
+    )
+    phase5.add_argument(
+        "--repo-root",
+        help="Optional git repository root for provenance collection.",
+    )
+
+    phase5_report = sub.add_parser(
+        "phase5-report",
+        help="Audit an existing Phase 5.1 evidence JSON bundle and render its Markdown report.",
+    )
+    phase5_report.add_argument(
+        "--evidence-json",
+        required=True,
+        help="Path to a Phase 5.1 evidence JSON bundle.",
+    )
+    phase5_report.add_argument(
+        "--report-md",
+        help="Optional path to write the rendered Markdown report.",
+    )
+    phase5_report.add_argument(
+        "--verify-dir",
+        help="Optional directory to verify artifact SHA-256 checksums against.",
+    )
 
     args = parser.parse_args(argv)
 
@@ -461,16 +498,76 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
     if args.command == "phase5-benchmarks":
-        return _print(
-            run_phase5_benchmarks_safe(
-                args.output,
-                calculix_executable=args.calculix,
-                blockmesh_executable=args.blockmesh,
-                icofoam_executable=args.icofoam,
-                project_dir=args.project_dir,
-                pvpython_executable=args.pvpython,
-                timeout_seconds=args.timeout,
+        payload = run_phase5_benchmarks_safe(
+            args.output,
+            calculix_executable=args.calculix,
+            blockmesh_executable=args.blockmesh,
+            icofoam_executable=args.icofoam,
+            project_dir=args.project_dir,
+            pvpython_executable=args.pvpython,
+            timeout_seconds=args.timeout,
+        )
+        if args.evidence_json or args.report_md:
+            bundle = build_phase5_evidence_bundle(
+                payload,
+                output_dir=args.output or payload.get("output_dir"),
+                repo_root=args.repo_root,
             )
+            written = write_phase5_evidence_outputs(
+                bundle,
+                evidence_json_path=args.evidence_json,
+                report_md_path=args.report_md,
+            )
+            payload = {
+                **payload,
+                "evidence_outputs": written,
+                "evidence_audit": bundle["evidence_audit"],
+                "artifact_count": len(bundle["artifacts"]),
+            }
+        return _print(payload)
+    if args.command == "phase5-report":
+        evidence_path = Path(args.evidence_json)
+        if not evidence_path.is_file():
+            return _print(
+                CadError(
+                    "EVIDENCE_FILE_NOT_FOUND",
+                    f"Evidence JSON file not found: {evidence_path}",
+                    {"path": str(evidence_path)},
+                ).to_dict()
+            )
+        try:
+            bundle = json.loads(evidence_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            return _print(
+                CadError(
+                    "EVIDENCE_JSON_INVALID",
+                    f"Failed to parse evidence JSON: {exc}",
+                    {"path": str(evidence_path)},
+                ).to_dict()
+            )
+        audit = audit_phase5_evidence(bundle)
+        written = write_phase5_evidence_outputs(
+            bundle,
+            report_md_path=args.report_md,
+        )
+        verification = None
+        if args.verify_dir:
+            verification = verify_artifact_manifest(
+                bundle.get("artifacts") or [],
+                args.verify_dir,
+            )
+        overall_ok = bool(bundle.get("ok")) and (
+            verification is None or bool(verification.get("ok"))
+        )
+        return _print(
+            {
+                "ok": overall_ok,
+                "code": "PHASE5_REPORT_OK" if overall_ok else "PHASE5_REPORT_FAILED",
+                "evidence_json": str(evidence_path),
+                "evidence_outputs": written,
+                "evidence_audit": audit,
+                "artifact_verification": verification,
+            }
         )
     try:
         if args.kind == "length":
