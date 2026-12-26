@@ -5,6 +5,7 @@ from pathlib import Path
 from hellobluegk_cad.detect import detect_cadquery
 from hellobluegk_cad.errors import CadError
 from hellobluegk_cad.geometry import make_calibration_cube
+from hellobluegk_cad.mesh_validation import validate_stl_mesh
 from hellobluegk_cad.paths import prepare_output_dir
 from hellobluegk_cad.pipeline import run_calibration_cube, run_calibration_cube_safe
 from hellobluegk_cad.validate import assert_calibration_cube
@@ -31,6 +32,22 @@ class CalibrationCubeTests(unittest.TestCase):
             self.assertAlmostEqual(result["reimported"]["volume_mm3"], 125000.0, delta=1.0)
             self.assertEqual(result["edge_m"], 0.05)
 
+            stl_mesh = result["stl_mesh"]
+            self.assertTrue(stl_mesh["passed"])
+            self.assertTrue(stl_mesh["watertight"])
+            self.assertTrue(stl_mesh["manifold"])
+            self.assertTrue(stl_mesh["outward_normals_consistent"])
+            self.assertEqual(stl_mesh["degenerate_triangle_count"], 0)
+            self.assertAlmostEqual(stl_mesh["signed_volume_mm3"], 125000.0, delta=1.0)
+            for axis in ("x_mm", "y_mm", "z_mm"):
+                self.assertAlmostEqual(stl_mesh["bounding_box_extents_mm"][axis], 50.0, delta=0.05)
+
+            standalone = validate_stl_mesh(
+                result["stl_path"],
+                expected_bbox_mm=(50.0, 50.0, 50.0),
+                expected_volume_mm3=125000.0,
+            )
+            self.assertTrue(standalone.passed)
 
     def test_default_cube_keeps_the_fifty_millimetre_labels(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

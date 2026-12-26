@@ -71,3 +71,10 @@ jobs:
 
       - name: Run calibration cube smoke check
         run: uv run --frozen --extra cad python -m hellobluegk_cad calibrate --output "$RUNNER_TEMP/cad-calibration"
+
+      - name: Validate exported calibration STL mesh
+        run: |
+          uv run --frozen --extra cad python -m hellobluegk_cad validate-mesh \
+            "$RUNNER_TEMP/cad-calibration/calibration_cube_50mm.stl" \
+            --expected-bbox 50 50 50 \
+            --expected-volume 125000
