@@ -1,0 +1,73 @@
+name: CAD Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, develop, production-deployment]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cad-tests:
+    name: CAD Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      # Pillow is pinned to an upstream git commit and builds from source, which
+      # needs the zlib and JPEG headers. CadQuery/OCP links against libGL at import.
+      - name: Install system libraries for Pillow and CadQuery
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zlib1g-dev libjpeg-dev libgl1
+
+      - name: Install uv
+        run: python -m pip install uv==0.13.8
+
+      - name: Install CAD dependencies
+        run: uv sync --frozen --extra cad
+
+      - name: Detect CadQuery and OCP
+        run: uv run --frozen --extra cad python -m hellobluegk_cad detect
+
+      # The calibration tests skip when CadQuery is missing, and unittest still
+      # exits 0 on skips. Fail here if anything was skipped or nothing ran, so a
+      # broken CAD install cannot pass as a green run.
+      - name: Run CAD test suite
+        env:
+          PYTHONPATH: Cad/src
+        run: |
+          uv run --frozen --extra cad python - <<'PY'
+          import sys
+          import unittest
+
+          suite = unittest.defaultTestLoader.discover("Cad/tests")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          print(
+              f"ran={result.testsRun} failures={len(result.failures)} "
+              f"errors={len(result.errors)} skipped={len(result.skipped)}"
+          )
+          if result.skipped:
+              for test, reason in result.skipped:
+                  print(f"skipped: {test}: {reason}")
+              sys.exit("CAD tests were skipped; the CAD dependencies are not usable.")
+          if result.testsRun == 0 or not result.wasSuccessful():
+              sys.exit(1)
+          PY
+
+      - name: Run calibration cube smoke check
+        run: uv run --frozen --extra cad python -m hellobluegk_cad calibrate --output "$RUNNER_TEMP/cad-calibration"
