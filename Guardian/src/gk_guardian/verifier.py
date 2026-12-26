@@ -95,6 +95,15 @@ def verify_report_data(
     normalized = normalize_input(payload, source_path=source_path)
 
     all_findings: list[Finding] = []
+    for issue in normalized.structural_issues:
+        all_findings.append(
+            Finding(
+                code=issue["code"],
+                category="failed",
+                subject=issue["subject"],
+                message=issue["message"],
+            )
+        )
     bench_verifications = []
     for bench in normalized.benchmarks:
         bv, b_findings = verify_benchmark(bench)

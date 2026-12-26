@@ -56,6 +56,12 @@ PYTHONPATH=Guardian/src python3 -m gk_guardian verify <report.json> \
 | `2` | `INCOMPLETE_EVIDENCE` | Checked math passed with zero failures, but required provenance, units, or source artifacts are missing. |
 | `1` | `FAILED` | Corrupted input, math/tolerance failure, hash mismatch, or contradiction against claimed `ok`. |
 
+## Phase 1.1 Hardening
+
+- **Malformed entries are reported:** Non-object or empty entries inside a `benchmarks` object or list, a `benchmarks` value that is neither an object nor a list, and malformed `artifacts` containers or entries produce `FAILED` findings (`MALFORMED_BENCHMARK_ENTRY`, `MALFORMED_BENCHMARKS_CONTAINER`, `MALFORMED_ARTIFACT_ENTRY`, `MALFORMED_ARTIFACTS_CONTAINER`) instead of being silently skipped.
+- **Referenced source files are always cross-checked:** When an artifact manifest is present, every source referenced by each benchmark (`details.inp_path`, `dat_path`, `foam_file`, `case_dir`, `mesh_path`, `result_path`, `source_artifacts`) must map to a manifest entry for the same file. Matching uses normalized paths or identical resolved files, never basename similarity. A referenced source that is unaccounted for, ephemeral, missing, or unverified yields `INCOMPLETE_EVIDENCE`; a tampered or traversal reference yields `FAILED`. Other valid artifacts cannot hide it.
+- **Outputs never overwrite inputs or evidence:** `--json-out` and `--md-out` are refused (exit code `1`, nothing written) when they resolve to the input report (including through symlinks or relative paths), to a referenced source/evidence file, to any path inside `--artifacts-dir`, or to the same path as each other. Both outputs are checked before either is written.
+
 ## Running Tests
 
 ```bash

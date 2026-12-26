@@ -22,6 +22,7 @@ from gk_guardian import (
     verify_report_data,
     verify_report_file,
 )
+from gk_guardian.report import UnsafeOutputPathError, write_report_output
 from gk_guardian.__main__ import main as cli_main
 
 GUARDIAN_ROOT = Path(__file__).resolve().parents[1]
@@ -568,3 +569,329 @@ class TestGuardianCLIAndIndependence(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGuardianPhase11MalformedEntries(unittest.TestCase):
+    """Phase 1.1: malformed benchmark and artifact entries must be reported, never skipped."""
+
+    def _bundle(self, tmp_path: Path) -> dict[str, object]:
+        return _make_complete_bundle(tmp_path)
+
+    def test_malformed_entries_in_benchmarks_dict_fail(self) -> None:
+        for bad in (None, "cantilever", 7, [1, 2], True, 1.5):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                bundle = self._bundle(tmp_path)
+                bundle["benchmarks"]["broken"] = bad  # type: ignore[index]
+                report = verify_report_data(bundle, artifacts_dir=tmp_path)
+                self.assertEqual(report.verdict, VERDICT_FAILED)
+                self.assertIn("MALFORMED_BENCHMARK_ENTRY", {f.code for f in report.failed})
+
+    def test_malformed_entries_in_benchmarks_list_fail(self) -> None:
+        for bad in (None, "cantilever", 3, [], False):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                bundle = self._bundle(tmp_path)
+                valid = bundle["benchmarks"]["cantilever_beam"]  # type: ignore[index]
+                bundle["benchmarks"] = [copy.deepcopy(valid), bad]
+                report = verify_report_data(bundle, artifacts_dir=tmp_path)
+                self.assertEqual(report.verdict, VERDICT_FAILED)
+                failed = [f for f in report.failed if f.code == "MALFORMED_BENCHMARK_ENTRY"]
+                self.assertEqual(len(failed), 1)
+                self.assertEqual(failed[0].subject, "benchmarks[1]")
+
+    def test_non_container_benchmarks_value_fails(self) -> None:
+        for bad in ("cantilever_beam", 42, None, True):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                bundle = self._bundle(tmp_path)
+                bundle["benchmarks"] = bad
+                report = verify_report_data(bundle, artifacts_dir=tmp_path)
+                self.assertEqual(report.verdict, VERDICT_FAILED)
+                self.assertIn("MALFORMED_BENCHMARKS_CONTAINER", {f.code for f in report.failed})
+
+    def test_empty_benchmark_entry_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = self._bundle(tmp_path)
+            bundle["benchmarks"]["empty"] = {}  # type: ignore[index]
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_FAILED)
+        self.assertIn("MALFORMED_BENCHMARK_ENTRY", {f.code for f in report.failed})
+
+    def test_malformed_artifact_entries_fail(self) -> None:
+        for bad in (None, "fea_cantilever_beam/cantilever_beam.inp", 1, ["x"]):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                bundle = self._bundle(tmp_path)
+                bundle["artifacts"].append(bad)  # type: ignore[union-attr]
+                report = verify_report_data(bundle, artifacts_dir=tmp_path)
+                self.assertEqual(report.verdict, VERDICT_FAILED)
+                self.assertIn("MALFORMED_ARTIFACT_ENTRY", {f.code for f in report.failed})
+
+    def test_malformed_artifacts_container_fails(self) -> None:
+        for bad in ({"path": "x"}, "artifacts", 5):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                bundle = self._bundle(tmp_path)
+                bundle["artifacts"] = bad
+                report = verify_report_data(bundle, artifacts_dir=tmp_path)
+                self.assertEqual(report.verdict, VERDICT_FAILED)
+                self.assertIn("MALFORMED_ARTIFACTS_CONTAINER", {f.code for f in report.failed})
+
+
+def _with_source_refs(bundle: dict[str, object]) -> dict[str, object]:
+    bench = bundle["benchmarks"]["cantilever_beam"]  # type: ignore[index]
+    bench["details"]["inp_path"] = "fea_cantilever_beam/cantilever_beam.inp"
+    bench["details"]["dat_path"] = "fea_cantilever_beam/cantilever_beam.dat"
+    return bundle
+
+
+class TestGuardianPhase11SourceArtifactCoverage(unittest.TestCase):
+    """Phase 1.1: missing or unaccounted referenced source files block a verified verdict."""
+
+    def test_referenced_sources_covered_by_verified_manifest_still_verify(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _with_source_refs(_make_complete_bundle(tmp_path))
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertIn("SOURCE_ARTIFACT_ACCOUNTED", {f.code for f in report.passed})
+
+    def test_omitted_referenced_source_blocks_verified_with_artifacts_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _with_source_refs(_make_complete_bundle(tmp_path))
+            bundle["artifacts"] = bundle["artifacts"][:1]  # type: ignore[index]
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertNotEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        unaccounted = [f for f in report.missing if f.code == "UNACCOUNTED_SOURCE_ARTIFACT"]
+        self.assertEqual(len(unaccounted), 1)
+        self.assertEqual(unaccounted[0].subject, "cantilever_beam.dat_path")
+        self.assertIn("ARTIFACT_SHA256_VERIFIED", {f.code for f in report.passed})
+
+    def test_omitted_referenced_source_blocks_verified_without_artifacts_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _with_source_refs(_make_complete_bundle(tmp_path))
+            bundle["artifacts"] = bundle["artifacts"][:1]  # type: ignore[index]
+            report = verify_report_data(bundle, artifacts_dir=None)
+        self.assertNotEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertIn("UNACCOUNTED_SOURCE_ARTIFACT", {f.code for f in report.missing})
+
+    def test_referenced_source_missing_on_disk_blocks_verified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _with_source_refs(_make_complete_bundle(tmp_path))
+            (tmp_path / "fea_cantilever_beam/cantilever_beam.dat").unlink()
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertNotEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        missing_codes = {f.code for f in report.missing}
+        self.assertIn("UNAVAILABLE_ARTIFACT_FILE", missing_codes)
+        self.assertIn("SOURCE_ARTIFACT_NOT_VERIFIED", missing_codes)
+
+    def test_ephemeral_referenced_source_not_hidden_by_valid_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _with_source_refs(_make_complete_bundle(tmp_path))
+            bench = bundle["benchmarks"]["cantilever_beam"]  # type: ignore[index]
+            bench["details"]["dat_path"] = (
+                "/home/runner/work/_temp/cad-phase5/fea_cantilever_beam/cantilever_beam.dat"
+            )
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertNotEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        self.assertIn("EPHEMERAL_SOURCE_ARTIFACT", {f.code for f in report.missing})
+
+    def test_similar_basename_artifact_does_not_cover_different_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _with_source_refs(_make_complete_bundle(tmp_path))
+            bench = bundle["benchmarks"]["cantilever_beam"]  # type: ignore[index]
+            # Same basename as the verified manifest artifact, but a different directory.
+            bench["details"]["dat_path"] = "other_case/cantilever_beam.dat"
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertNotEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertIn("UNACCOUNTED_SOURCE_ARTIFACT", {f.code for f in report.missing})
+
+    def test_unaccounted_source_artifacts_list_blocks_verified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _make_complete_bundle(tmp_path)
+            bench = bundle["benchmarks"]["cantilever_beam"]  # type: ignore[index]
+            bench["details"]["source_artifacts"] = ["fea_cantilever_beam/mesh.msh"]
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertNotEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertIn("UNACCOUNTED_SOURCE_ARTIFACT", {f.code for f in report.missing})
+
+    def test_tampered_referenced_source_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _with_source_refs(_make_complete_bundle(tmp_path))
+            dat_file = tmp_path / "fea_cantilever_beam/cantilever_beam.dat"
+            dat_file.write_bytes(b"X" * len(dat_file.read_bytes()))
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_FAILED)
+        self.assertIn("SOURCE_ARTIFACT_INTEGRITY_FAILED", {f.code for f in report.failed})
+
+    def test_traversal_referenced_source_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _with_source_refs(_make_complete_bundle(tmp_path))
+            bench = bundle["benchmarks"]["cantilever_beam"]  # type: ignore[index]
+            bench["details"]["dat_path"] = "../cantilever_beam.dat"
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_FAILED)
+        self.assertIn("UNSAFE_SOURCE_ARTIFACT_PATH", {f.code for f in report.failed})
+
+
+class TestGuardianPhase11OverwriteProtection(unittest.TestCase):
+    """Phase 1.1: Guardian outputs must never overwrite inputs or evidence files."""
+
+    def _run_cli(self, argv: list[str]) -> tuple[int, str]:
+        old_stdout, old_stderr = sys.stdout, sys.stderr
+        err = io.StringIO()
+        try:
+            sys.stdout = io.StringIO()
+            sys.stderr = err
+            rc = cli_main(argv)
+        finally:
+            sys.stdout, sys.stderr = old_stdout, old_stderr
+        return rc, err.getvalue()
+
+    def _snapshot(self, path: Path) -> tuple[bytes, int]:
+        return path.read_bytes(), path.stat().st_mtime_ns
+
+    def test_cli_refuses_to_overwrite_input_report(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            report_file = tmp_path / "report.json"
+            report_file.write_bytes(EXAMPLE_JSON.read_bytes())
+            before = self._snapshot(report_file)
+            for flag in ("--json-out", "--md-out"):
+                rc, err = self._run_cli(["verify", str(report_file), flag, str(report_file)])
+                self.assertEqual(rc, 1)
+                self.assertIn("Refusing to write", err)
+                rc, err = self._run_cli(
+                    ["verify", str(report_file), flag, str(tmp_path / "." / "report.json")]
+                )
+                self.assertEqual(rc, 1)
+            link = tmp_path / "link.json"
+            link.symlink_to(report_file)
+            rc, err = self._run_cli(["verify", str(report_file), "--json-out", str(link)])
+            self.assertEqual(rc, 1)
+            self.assertEqual(self._snapshot(report_file), before)
+
+    def test_cli_refuses_outputs_inside_artifacts_dir_and_evidence_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            artifacts_dir = tmp_path / "artifacts"
+            artifacts_dir.mkdir()
+            bundle = _make_complete_bundle(artifacts_dir)
+            report_file = tmp_path / "bundle.json"
+            report_file.write_text(json.dumps(bundle), encoding="utf-8")
+            dat_file = artifacts_dir / "fea_cantilever_beam/cantilever_beam.dat"
+            before_dat = self._snapshot(dat_file)
+            before_report = self._snapshot(report_file)
+
+            rc, _ = self._run_cli(
+                [
+                    "verify",
+                    str(report_file),
+                    "--artifacts-dir",
+                    str(artifacts_dir),
+                    "--md-out",
+                    str(dat_file),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            rc, _ = self._run_cli(
+                [
+                    "verify",
+                    str(report_file),
+                    "--artifacts-dir",
+                    str(artifacts_dir),
+                    "--json-out",
+                    str(artifacts_dir / "guardian.json"),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            self.assertFalse((artifacts_dir / "guardian.json").exists())
+            self.assertEqual(self._snapshot(dat_file), before_dat)
+            self.assertEqual(self._snapshot(report_file), before_report)
+
+    def test_cli_refuses_referenced_evidence_file_outside_artifacts_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            evidence = tmp_path / "evidence"
+            evidence.mkdir()
+            payload = json.loads(EXAMPLE_JSON.read_text(encoding="utf-8"))
+            source = evidence / "cantilever_beam.inp"
+            source.write_text("*HEADING\n", encoding="utf-8")
+            payload["details"]["inp_path"] = "evidence/cantilever_beam.inp"
+            report_file = tmp_path / "report.json"
+            report_file.write_text(json.dumps(payload), encoding="utf-8")
+            before = self._snapshot(source)
+            rc, err = self._run_cli(["verify", str(report_file), "--md-out", str(source)])
+            self.assertEqual(rc, 1)
+            self.assertIn("evidence file", err)
+            self.assertEqual(self._snapshot(source), before)
+
+    def test_cli_refuses_identical_json_and_md_outputs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            same = tmp_path / "same.out"
+            rc, err = self._run_cli(
+                ["verify", str(EXAMPLE_JSON), "--json-out", str(same), "--md-out", str(same)]
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn("same path", err)
+            self.assertFalse(same.exists())
+
+            alias = tmp_path / "alias.out"
+            target = tmp_path / "target.out"
+            target.write_text("keep", encoding="utf-8")
+            alias.symlink_to(target)
+            rc, _ = self._run_cli(
+                ["verify", str(EXAMPLE_JSON), "--json-out", str(target), "--md-out", str(alias)]
+            )
+            self.assertEqual(rc, 1)
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep")
+
+    def test_unsafe_output_prevents_writing_the_other_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            safe = tmp_path / "safe.json"
+            rc, _ = self._run_cli(
+                [
+                    "verify",
+                    str(EXAMPLE_JSON),
+                    "--json-out",
+                    str(safe),
+                    "--md-out",
+                    str(EXAMPLE_JSON),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            self.assertFalse(safe.exists())
+
+    def test_python_api_write_guard_refuses_input_overwrite(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            report_file = tmp_path / "report.json"
+            report_file.write_bytes(EXAMPLE_JSON.read_bytes())
+            before = self._snapshot(report_file)
+            with self.assertRaises(UnsafeOutputPathError):
+                write_report_output(report_file, "overwrite", input_path=report_file)
+            link = tmp_path / "alias.json"
+            link.symlink_to(report_file)
+            with self.assertRaises(UnsafeOutputPathError):
+                write_report_output(link, "overwrite", input_path=report_file)
+            self.assertEqual(self._snapshot(report_file), before)
+
+            out = tmp_path / "guardian.md"
+            write_report_output(out, "ok\n", input_path=report_file)
+            self.assertEqual(out.read_text(encoding="utf-8"), "ok\n")
+            self.assertEqual(self._snapshot(report_file), before)
