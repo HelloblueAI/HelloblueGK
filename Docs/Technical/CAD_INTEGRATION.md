@@ -182,9 +182,9 @@ it is reported as a mesh and is not fed straight into the solver.
 
 OpenFOAM (CFD meshing and solver) and ParaView (headless dataset inspection and
 visualization) are optional system tools. They are not Python packages and are
-not installed by `uv sync`. The `CAD Tests` workflow installs them from apt on
-`ubuntu-latest` (`openfoam`, `paraview`, and `python3-paraview`) and runs the
-Phase 4 smoke check.
+not installed by `uv sync`. The `CAD Tests` workflow runs on `ubuntu-24.04`, installs them from apt
+(`openfoam`, `paraview`, and `python3-paraview`), and runs the Phase 4 smoke
+check.
 
 ### Linux
 
