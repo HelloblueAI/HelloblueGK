@@ -46,6 +46,11 @@ from .paraview_viz import (
 )
 from .phase3 import run_phase3_smoke_safe
 from .phase4 import run_phase4_smoke_safe
+from .phase5 import (
+    run_cfd_benchmarks_safe,
+    run_fea_benchmarks_safe,
+    run_phase5_benchmarks_safe,
+)
 from .pipeline import run_calibration_cube_safe
 from .units import convert_length, convert_volume
 
@@ -283,6 +288,52 @@ def main(argv: list[str] | None = None) -> int:
     )
     phase4.add_argument("--output", help="Output directory for Phase 4 smoke artifacts.")
 
+    bench_fea = sub.add_parser(
+        "benchmark-fea",
+        help="Run CalculiX FEA validation benchmarks (uniaxial tension bar and cantilever beam).",
+    )
+    bench_fea.add_argument("--output", help="Output directory for FEA benchmark artifacts.")
+    bench_fea.add_argument("--executable", help="Optional explicit ccx executable path.")
+    bench_fea.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_SOLVE_TIMEOUT_SECONDS,
+        help="Solver timeout in seconds.",
+    )
+
+    bench_cfd = sub.add_parser(
+        "benchmark-cfd",
+        help="Run OpenFOAM + ParaView CFD validation benchmark (2D planar Poiseuille flow).",
+    )
+    bench_cfd.add_argument("--output", help="Output directory for CFD benchmark artifacts.")
+    bench_cfd.add_argument("--blockmesh", help="Optional explicit blockMesh path.")
+    bench_cfd.add_argument("--icofoam", help="Optional explicit icoFoam path.")
+    bench_cfd.add_argument("--project-dir", help="Optional explicit WM_PROJECT_DIR path.")
+    bench_cfd.add_argument("--pvpython", help="Optional explicit pvpython/pvbatch path.")
+    bench_cfd.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_OPENFOAM_SOLVE_TIMEOUT_SECONDS,
+        help="Solver timeout in seconds.",
+    )
+
+    phase5 = sub.add_parser(
+        "phase5-benchmarks",
+        help="Run all Phase 5 FEA and CFD simulation validation benchmarks.",
+    )
+    phase5.add_argument("--output", help="Output directory for Phase 5 benchmark artifacts.")
+    phase5.add_argument("--calculix", help="Optional explicit ccx executable path.")
+    phase5.add_argument("--blockmesh", help="Optional explicit blockMesh path.")
+    phase5.add_argument("--icofoam", help="Optional explicit icoFoam path.")
+    phase5.add_argument("--project-dir", help="Optional explicit WM_PROJECT_DIR path.")
+    phase5.add_argument("--pvpython", help="Optional explicit pvpython/pvbatch path.")
+    phase5.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_OPENFOAM_SOLVE_TIMEOUT_SECONDS,
+        help="Solver timeout in seconds.",
+    )
+
     args = parser.parse_args(argv)
 
     if args.command == "detect":
@@ -390,6 +441,37 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.command == "phase4-smoke":
         return _print(run_phase4_smoke_safe(args.output))
+    if args.command == "benchmark-fea":
+        return _print(
+            run_fea_benchmarks_safe(
+                args.output,
+                executable=args.executable,
+                timeout_seconds=args.timeout,
+            )
+        )
+    if args.command == "benchmark-cfd":
+        return _print(
+            run_cfd_benchmarks_safe(
+                args.output,
+                blockmesh_executable=args.blockmesh,
+                icofoam_executable=args.icofoam,
+                project_dir=args.project_dir,
+                pvpython_executable=args.pvpython,
+                timeout_seconds=args.timeout,
+            )
+        )
+    if args.command == "phase5-benchmarks":
+        return _print(
+            run_phase5_benchmarks_safe(
+                args.output,
+                calculix_executable=args.calculix,
+                blockmesh_executable=args.blockmesh,
+                icofoam_executable=args.icofoam,
+                project_dir=args.project_dir,
+                pvpython_executable=args.pvpython,
+                timeout_seconds=args.timeout,
+            )
+        )
     try:
         if args.kind == "length":
             converted = convert_length(args.value, args.source, args.target)

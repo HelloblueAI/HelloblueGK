@@ -227,6 +227,43 @@ field names without requiring an X11 display.
 This is an installation and execution smoke check only; physics benchmark
 validation is Phase 5.
 
+## Simulation Validation Benchmarks (Phase 5)
+
+Phase 5 validates the installed CalculiX, OpenFOAM, and ParaView toolchain
+against closed-form analytical elasticity and laminar fluid mechanics solutions.
+Every benchmark reports structured JSON with `measured`, `analytical`,
+`relative_error`, `tolerance`, solver version, mesh counts, and runtime.
+
+### Benchmarks and Governing Equations
+
+1. **FEA — Uniaxial Tension Bar (CalculiX `C3D8`, 40 elements, 99 nodes)**
+   - Bar dimensions: $L = 100\text{ mm}$, $W = 10\text{ mm}$, $H = 10\text{ mm}$ ($A = 100\text{ mm}^2$); steel $E = 210000\text{ MPa}$, $\nu = 0.3$; tensile load $F = 10000\text{ N}$.
+   - Analytical elasticity solution:
+     - Axial elongation: $\delta_x = \frac{F L}{E A}$
+     - Lateral Poisson contraction: $\delta_y = -\nu \frac{F}{E A} W$, $\delta_z = -\nu \frac{F}{E A} H$
+   - Default tolerance: $\le 1.0\%$ relative error on all three displacement components.
+
+2. **FEA — Slender Cantilever Beam under Tip Shear (CalculiX `C3D20R`, 40 elements, 321 nodes)**
+   - Beam dimensions: $L = 200\text{ mm}$, $b = 10\text{ mm}$, $h = 10\text{ mm}$ ($L/h = 20$, $I = b h^3 / 12$); steel $E = 210000\text{ MPa}$, $\nu = 0.3$, $G = E / [2(1 + \nu)]$; downward tip shear $P = 100\text{ N}$.
+   - Analytical Timoshenko beam tip deflection ($\kappa = 5/6$ for rectangular cross-section):
+     - $\delta_{\text{tip}} = \frac{P L^3}{3 E I} + \frac{P L}{\kappa G A}$
+   - Default tolerance: $\le 5.0\%$ relative error on tip deflection.
+
+3. **CFD — 2D Planar Poiseuille Channel Flow (OpenFOAM `blockMesh` + `icoFoam`, 800 cells, ParaView cross-verified)**
+   - Channel dimensions: $L = 0.40\text{ m}$, $H = 0.02\text{ m}$ ($L/H = 20$); kinematic viscosity $\nu = 10^{-3}\text{ m}^2/\text{s}$; mean inlet velocity $U_{\text{mean}} = 0.5\text{ m/s}$ ($\text{Re} = 10.0$, laminar).
+   - Analytical fully developed Navier-Stokes solution:
+     - Parabolic profile: $u(y) = u_{\max} \left(1 - \left(\frac{y - H/2}{H/2}\right)^2\right)$, with $u_{\max} = \frac{3}{2} U_{\text{mean}}$
+     - Kinematic pressure gradient: $\left|\frac{dp}{dx}\right| = \frac{12 \nu U_{\text{mean}}}{H^2}$
+   - Default tolerance: $\le 5.0\%$ relative error on centerline velocity, pressure gradient, and $L_2$ velocity profile error, plus headless ParaView `OpenFOAMReader` dataset verification.
+
+### Verification
+
+```bash
+python -m hellobluegk_cad benchmark-fea --output Cad/output/phase5
+python -m hellobluegk_cad benchmark-cfd --output Cad/output/phase5
+python -m hellobluegk_cad phase5-benchmarks --output Cad/output/phase5
+```
+
 ## Known limitations
 
 - CadQuery is optional for the .NET build; the dedicated `CAD Tests` GitHub Actions workflow installs `--extra cad` and fails if any CAD test is skipped.
