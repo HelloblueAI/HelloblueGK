@@ -34,7 +34,8 @@ public sealed class StartupReadinessTests
         document.RootElement.GetProperty("status").GetString().Should().Be("Healthy");
 
         startupWork.Release();
-        await startupWork.WaitForCompletionAsync();
+        await startupWork.WaitForCompletionAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        await WaitUntilReadyAsync(factory);
 
         var rootAfterReady = await client.GetAsync("/");
         rootAfterReady.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -56,7 +57,8 @@ public sealed class StartupReadinessTests
         pending.Headers.RetryAfter.Should().NotBeNull();
 
         startupWork.Release();
-        await startupWork.WaitForCompletionAsync();
+        await startupWork.WaitForCompletionAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        await WaitUntilReadyAsync(factory);
 
         var ready = await client.GetAsync("/");
         ready.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -113,6 +115,31 @@ public sealed class StartupReadinessTests
         IApplicationStartupWork startupWork,
         string environmentName) =>
         new(environmentName, startupWork);
+
+    // Startup work signals completion before Program.cs calls MarkReady.
+    // Waiting only for that signal can observe a still-unready host.
+    private static async Task WaitUntilReadyAsync(WebApplicationFactory<Program> factory)
+    {
+        var readiness = factory.Services.GetRequiredService<StartupReadinessState>();
+        var lifetime = factory.Services.GetRequiredService<IHostApplicationLifetime>();
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        while (!readiness.IsReady)
+        {
+            if (lifetime.ApplicationStopping.IsCancellationRequested)
+            {
+                throw new InvalidOperationException(
+                    "Application startup initialization failed or the host stopped before readiness was reached.");
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                throw new TimeoutException(
+                    "Timed out waiting for application startup initialization to complete.");
+            }
+
+            await Task.Delay(20);
+        }
+    }
 
     private sealed class StartupReadinessTestFactory : WebApplicationFactory<Program>
     {
