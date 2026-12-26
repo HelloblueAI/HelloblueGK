@@ -178,6 +178,55 @@ and writes displacements. It is not a benchmark; benchmark validation is Phase 5
 Gmsh `.inp` output also contains line (`T3D2`) and surface (`CPS3`) elements, so
 it is reported as a mesh and is not fed straight into the solver.
 
+## OpenFOAM and ParaView (Phase 4)
+
+OpenFOAM (CFD meshing and solver) and ParaView (headless dataset inspection and
+visualization) are optional system tools. They are not Python packages and are
+not installed by `uv sync`. The `CAD Tests` workflow runs on `ubuntu-24.04`, installs them from apt
+(`openfoam`, `paraview`, and `python3-paraview`), and runs the Phase 4 smoke
+check.
+
+### Linux
+
+```bash
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends openfoam paraview python3-paraview
+```
+
+Debian and Ubuntu package OpenFOAM dictionaries under `/usr/share/openfoam/etc`.
+The sidecar automatically discovers `WM_PROJECT_DIR` from `HELLOBLUEGK_OPENFOAM_DIR`,
+`WM_PROJECT_DIR`, `/usr/share/openfoam`, `/usr/lib/openfoam/openfoam*`, or
+`/opt/openfoam*`. Executables can also be overridden explicitly:
+
+```bash
+export HELLOBLUEGK_OPENFOAM_DIR="/usr/share/openfoam"
+export HELLOBLUEGK_BLOCKMESH_CMD="/usr/bin/blockMesh"
+export HELLOBLUEGK_ICOFOAM_CMD="/usr/bin/icoFoam"
+export HELLOBLUEGK_PVPYTHON_CMD="/usr/bin/pvpython"
+export HELLOBLUEGK_PARAVIEW_CMD="/usr/bin/paraview"
+```
+
+### Verification
+
+```bash
+python -m hellobluegk_cad openfoam-detect
+python -m hellobluegk_cad paraview-detect
+python -m hellobluegk_cad openfoam-smoke --output Cad/output/openfoam
+python -m hellobluegk_cad paraview-smoke
+python -m hellobluegk_cad paraview-inspect Cad/output/openfoam/cavity_smoke/case.foam
+python -m hellobluegk_cad phase4-smoke --output Cad/output/phase4
+```
+
+`openfoam-smoke` builds a minimal 4x4x1 2D lid-driven cavity with `blockMesh`
+and runs 5 time steps of `icoFoam`, verifying clean `End` markers, no
+`FOAM FATAL ERROR`, and non-empty `U` and `p` fields in the final time
+directory. `paraview-inspect` runs `pvpython` (or `pvbatch`) headlessly with
+`QT_QPA_PLATFORM=offscreen` to verify cells, points, bounds, timesteps, and
+field names without requiring an X11 display.
+
+This is an installation and execution smoke check only; physics benchmark
+validation is Phase 5.
+
 ## Known limitations
 
 - CadQuery is optional for the .NET build; the dedicated `CAD Tests` GitHub Actions workflow installs `--extra cad` and fails if any CAD test is skipped.
@@ -187,5 +236,5 @@ it is reported as a mesh and is not fed straight into the solver.
 - STEP reimport and STL mesh tolerances default to 0.05 mm on each bounding-box edge and 1 mm³ on volume.
 - `Docs/Designs/HB-NLP-REV-001/design_script.py` still calls Plasticity-style helpers that this sidecar does not provide.
 - Injector and turbopump sizes are undeclared on the concept engine, so a full engine solid is out of scope.
-- OpenFOAM is a separate optional adapter and is not part of this CAD sidecar.
+- OpenFOAM and ParaView are optional system installs. Missing binaries report `OPENFOAM_NOT_FOUND` or `PARAVIEW_NOT_FOUND`; tests cover that path without skipping.
 - FreeCAD application version is not reported by the MCP status payload used here.

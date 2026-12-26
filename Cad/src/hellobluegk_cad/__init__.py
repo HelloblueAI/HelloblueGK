@@ -1,4 +1,4 @@
-"""Optional CadQuery helpers for HelloblueGK calibration geometry, mesh validation, FreeCAD interop, and Gmsh/CalculiX."""
+"""Optional CadQuery helpers for HelloblueGK calibration geometry, mesh validation, FreeCAD interop, Gmsh/CalculiX, and OpenFOAM/ParaView."""
 
 from .calculix_solver import (
     CalculixRunResult,
@@ -21,7 +21,22 @@ from .mesh_validation import (
     validate_stl_mesh,
     validate_stl_mesh_safe,
 )
+from .openfoam_cfd import (
+    OpenFoamRunResult,
+    detect_openfoam,
+    run_openfoam_smoke,
+    run_openfoam_smoke_safe,
+)
+from .paraview_viz import (
+    ParaViewInspectResult,
+    detect_paraview,
+    inspect_with_paraview,
+    inspect_with_paraview_safe,
+    run_paraview_smoke,
+    run_paraview_smoke_safe,
+)
 from .phase3 import run_phase3_smoke
+from .phase4 import run_phase4_smoke, run_phase4_smoke_safe
 from .pipeline import run_calibration_cube
 from .units import convert_length, convert_volume
 
@@ -31,6 +46,8 @@ __all__ = [
     "FreeCadConversionResult",
     "GmshMeshResult",
     "MeshValidationResult",
+    "OpenFoamRunResult",
+    "ParaViewInspectResult",
     "convert_length",
     "convert_volume",
     "convert_with_freecad",
@@ -39,13 +56,23 @@ __all__ = [
     "detect_calculix",
     "detect_freecad",
     "detect_gmsh",
+    "detect_openfoam",
+    "detect_paraview",
     "generate_mesh",
     "generate_mesh_safe",
+    "inspect_with_paraview",
+    "inspect_with_paraview_safe",
     "run_calculix",
     "run_calculix_safe",
     "run_calculix_smoke",
     "run_calibration_cube",
+    "run_openfoam_smoke",
+    "run_openfoam_smoke_safe",
+    "run_paraview_smoke",
+    "run_paraview_smoke_safe",
     "run_phase3_smoke",
+    "run_phase4_smoke",
+    "run_phase4_smoke_safe",
     "validate_stl_mesh",
     "validate_stl_mesh_safe",
 ]
