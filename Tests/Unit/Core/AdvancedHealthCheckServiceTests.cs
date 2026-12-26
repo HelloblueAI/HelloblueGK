@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Moq;
 using FluentAssertions;
@@ -86,6 +87,39 @@ public class AdvancedHealthCheckServiceTests
         report.SystemResources.Metrics.Should().NotBeEmpty("System resources should always have metrics");
         report.ApplicationHealth.Metrics.Should().NotBeEmpty("Application health should have metrics");
         report.PerformanceHealth.Metrics.Should().NotBeEmpty("Performance health should have metrics");
+    }
+
+    [Fact]
+    public async Task GetSystemHealthAsync_InvalidConfiguration_IsUnhealthy()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["EngineConfiguration:DefaultEngineType"] = "HelloblueGK",
+                ["EngineConfiguration:DefaultEfficiency"] = "0.92",
+                ["EngineConfiguration:MaxSimulationTime"] = "900",
+                ["DefaultRateLimit"] = "0"
+            })
+            .Build();
+        var configValidation = new ConfigurationValidationService(
+            configuration,
+            Mock.Of<ILogger<ConfigurationValidationService>>());
+
+        var configurationHealth = await configValidation.GetConfigurationHealthAsync();
+        configurationHealth.IsHealthy.Should().BeFalse();
+        configurationHealth.ErrorCount.Should().BeGreaterThan(0);
+
+        var service = new AdvancedHealthCheckService(
+            _mockLogger.Object,
+            _mockPerformanceService.Object,
+            _mockRateLimitingService.Object,
+            configValidation,
+            _mockStructuredLogging.Object);
+
+        var report = await service.GetSystemHealthAsync();
+
+        report.ConfigurationHealth.IsHealthy.Should().BeFalse();
+        report.OverallStatus.Should().Be(AdvancedHealthStatus.Unhealthy);
     }
 }
 

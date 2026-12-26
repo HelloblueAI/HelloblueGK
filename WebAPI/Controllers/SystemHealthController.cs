@@ -75,13 +75,9 @@ namespace HB_NLP_Research_Lab.WebAPI.Controllers
                     Status = healthReport.OverallStatus.ToString(),
                     Timestamp = healthReport.Timestamp,
                     IsHealthy = healthReport.OverallStatus == AdvancedHealthStatus.Healthy,
-                    ComponentCount = 5, // System, Application, Dependencies, Performance, Security
-                    ErrorCount = healthReport.Errors.Count,
-                    WarningCount = healthReport.SystemResources.Warnings.Count + 
-                                  healthReport.ApplicationHealth.Warnings.Count +
-                                  healthReport.ExternalDependencies.Warnings.Count +
-                                  healthReport.PerformanceHealth.Warnings.Count +
-                                  healthReport.SecurityHealth.Warnings.Count
+                    ComponentCount = 6, // System, Application, Dependencies, Performance, Security, Configuration
+                    ErrorCount = CountErrors(healthReport),
+                    WarningCount = CountWarnings(healthReport)
                 };
 
                 return Ok(basicStatus);
@@ -236,12 +232,8 @@ namespace HB_NLP_Research_Lab.WebAPI.Controllers
                     DiskSpaceGB = healthReport.ExternalDependencies.Metrics.GetValueOrDefault("DiskSpaceGB", 0),
                     ActiveMetrics = healthReport.PerformanceHealth.Metrics.GetValueOrDefault("ActiveMetrics", 0),
                     RateLimitBuckets = healthReport.SecurityHealth.Metrics.GetValueOrDefault("ActiveRateLimitBuckets", 0),
-                    ErrorCount = healthReport.Errors.Count,
-                    WarningCount = healthReport.SystemResources.Warnings.Count + 
-                                  healthReport.ApplicationHealth.Warnings.Count +
-                                  healthReport.ExternalDependencies.Warnings.Count +
-                                  healthReport.PerformanceHealth.Warnings.Count +
-                                  healthReport.SecurityHealth.Warnings.Count
+                    ErrorCount = CountErrors(healthReport),
+                    WarningCount = CountWarnings(healthReport)
                 };
 
                 return Ok(summary);
@@ -257,6 +249,17 @@ namespace HB_NLP_Research_Lab.WebAPI.Controllers
                 });
             }
         }
+
+        private static int CountErrors(SystemHealthReport healthReport) =>
+            healthReport.Errors.Count + (healthReport.ConfigurationHealth?.ErrorCount ?? 0);
+
+        private static int CountWarnings(SystemHealthReport healthReport) =>
+            healthReport.SystemResources.Warnings.Count +
+            healthReport.ApplicationHealth.Warnings.Count +
+            healthReport.ExternalDependencies.Warnings.Count +
+            healthReport.PerformanceHealth.Warnings.Count +
+            healthReport.SecurityHealth.Warnings.Count +
+            (healthReport.ConfigurationHealth?.WarningCount ?? 0);
 
         private static ObjectResult CreateHealthFailure(string title)
         {
