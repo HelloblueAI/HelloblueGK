@@ -96,5 +96,24 @@ jobs:
       - name: Run Phase 4 OpenFOAM and ParaView smoke check
         run: uv run --frozen --extra cad python -m hellobluegk_cad phase4-smoke --output "$RUNNER_TEMP/cad-phase4"
 
-      - name: Run Phase 5 simulation validation benchmarks
-        run: uv run --frozen --extra cad python -m hellobluegk_cad phase5-benchmarks --output "$RUNNER_TEMP/cad-phase5"
+      - name: Run Phase 5 simulation validation benchmarks and collect evidence
+        run: |
+          uv run --frozen --extra cad python -m hellobluegk_cad phase5-benchmarks \
+            --output "$RUNNER_TEMP/cad-phase5" \
+            --evidence-json "$RUNNER_TEMP/cad-phase5/phase5-evidence.json" \
+            --report-md "$RUNNER_TEMP/cad-phase5/phase5-benchmark-report.md"
+
+      - name: Publish Phase 5 benchmark report to job summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/cad-phase5/phase5-benchmark-report.md" ]; then
+            cat "$RUNNER_TEMP/cad-phase5/phase5-benchmark-report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Phase 5 benchmark evidence artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: phase5-benchmark-evidence
+          path: ${{ runner.temp }}/cad-phase5
+          retention-days: 30
+          if-no-files-found: error

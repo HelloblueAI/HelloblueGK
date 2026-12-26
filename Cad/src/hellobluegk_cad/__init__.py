@@ -52,11 +52,26 @@ from .phase5 import (
     run_phase5_benchmarks,
     run_phase5_benchmarks_safe,
 )
+from .phase5_evidence import (
+    EVIDENCE_SCHEMA_VERSION,
+    audit_phase5_evidence,
+    build_phase5_evidence_bundle,
+    build_reproducibility_metadata,
+    collect_benchmark_artifacts,
+    collect_ci_provenance,
+    collect_environment_provenance,
+    collect_git_provenance,
+    compute_file_sha256,
+    render_phase5_markdown_report,
+    verify_artifact_manifest,
+    write_phase5_evidence_outputs,
+)
 from .pipeline import run_calibration_cube
 from .units import convert_length, convert_volume
 
 __all__ = [
     "BenchmarkResult",
+    "EVIDENCE_SCHEMA_VERSION",
     "CadError",
     "CalculixRunResult",
     "FreeCadConversionResult",
@@ -67,6 +82,14 @@ __all__ = [
     "analytical_cantilever_beam",
     "analytical_poiseuille_flow",
     "analytical_tension_bar",
+    "audit_phase5_evidence",
+    "build_phase5_evidence_bundle",
+    "build_reproducibility_metadata",
+    "collect_benchmark_artifacts",
+    "collect_ci_provenance",
+    "collect_environment_provenance",
+    "collect_git_provenance",
+    "compute_file_sha256",
     "convert_length",
     "convert_volume",
     "convert_with_freecad",
@@ -100,7 +123,10 @@ __all__ = [
     "run_fea_tension_benchmark",
     "run_phase4_smoke_safe",
     "run_phase5_benchmarks",
+    "render_phase5_markdown_report",
     "run_phase5_benchmarks_safe",
     "validate_stl_mesh",
     "validate_stl_mesh_safe",
+    "verify_artifact_manifest",
+    "write_phase5_evidence_outputs",
 ]

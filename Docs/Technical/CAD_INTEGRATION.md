@@ -264,6 +264,45 @@ python -m hellobluegk_cad benchmark-cfd --output Cad/output/phase5
 python -m hellobluegk_cad phase5-benchmarks --output Cad/output/phase5
 ```
 
+## Automated Evidence Collection, Reproducibility, and Public Reporting (Phase 5.1)
+
+Phase 5.1 wraps the Phase 5 FEA and CFD validation suite in a machine-readable
+provenance and evidence bundle (`schema_version: "1.0.0"`) plus a public-facing
+Markdown report so every CI run is auditable and reproducible.
+
+### Evidence Bundle Schema
+
+Passing `--evidence-json <path>` and `--report-md <path>` to `phase5-benchmarks`
+writes:
+
+1. **Evidence JSON bundle** containing:
+   - `schema_version`, `ok`, `code`, and `generated_at_utc` (ISO-8601 UTC timestamp).
+   - `git`: `commit_sha`, `ref`, and `dirty` (collected from `GITHUB_SHA`/`GITHUB_REF` or local `git`, left `null` if unavailable).
+   - `ci`: `is_ci`, `provider`, `repository`, `workflow`, `run_id`, `run_attempt`, `run_url`, and `job` (populated in GitHub Actions; `null` locally).
+   - `environment`: host OS, release, CPU architecture, Python version, and detected solver versions (`calculix`, `openfoam`, `paraview`).
+   - `benchmarks`: full Phase 5 benchmark results (`measured`, `analytical`, `relative_error`, `tolerance`, `details`).
+   - `artifacts`: deterministic SHA-256 manifest (`benchmark`, `role`, `relative_path`, `size_bytes`, `sha256`) for generated `.inp`, `.dat`, `case.foam`, OpenFOAM dictionaries, solver logs, and final time `U`/`p` fields.
+   - `reproducibility`: exact CLI command, `ubuntu-24.04` runner hint, deterministic mesh flag, and benchmark physical parameters.
+   - `evidence_audit`: `{ complete, missing_evidence }` explicitly flagging any absent provenance or artifact fields (e.g., `ci.run_url` on local runs or `git.working_tree_dirty`) for downstream quality gates such as GK Guardian.
+2. **Public Markdown report** with benchmark summary tables, provenance & CI run link, reproduction command, artifact SHA-256 table, and evidence audit status.
+
+### Verification & CI Artifacts
+
+```bash
+uv run --frozen --extra cad python -m hellobluegk_cad phase5-benchmarks \
+  --output Cad/output/phase5 \
+  --evidence-json Cad/output/phase5/phase5-evidence.json \
+  --report-md Cad/output/phase5/phase5-benchmark-report.md
+
+uv run --frozen --extra cad python -m hellobluegk_cad phase5-report \
+  --evidence-json Cad/output/phase5/phase5-evidence.json \
+  --verify-dir Cad/output/phase5
+```
+
+In GitHub Actions (`.github/workflows/cad-tests.yml`), every run:
+- Appends `phase5-benchmark-report.md` to `$GITHUB_STEP_SUMMARY` for public visibility on the workflow run page.
+- Uploads the full `$RUNNER_TEMP/cad-phase5` directory (JSON evidence bundle, Markdown report, and raw `.inp`/`.dat`/OpenFOAM case files) as the `phase5-benchmark-evidence` artifact (`retention-days: 30`, `if-no-files-found: error`).
+
 ## Known limitations
 
 - CadQuery is optional for the .NET build; the dedicated `CAD Tests` GitHub Actions workflow installs `--extra cad` and fails if any CAD test is skipped.
