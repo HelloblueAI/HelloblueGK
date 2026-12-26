@@ -6,7 +6,8 @@ specific impulse, or any other engine performance figure. The validated nozzle
 path is still [`Physics/IdealRocketNozzle.cs`](../../Physics/IdealRocketNozzle.cs).
 
 Phase 1 uses a 50 mm calibration cube. Phase 2 adds STL mesh geometry/topology
-validation and optional headless FreeCAD CLI interoperability. Neither phase
+validation and optional headless FreeCAD CLI interoperability. Phase 3 adds
+optional Gmsh mesh generation and CalculiX solver installation checks. No phase
 exports the concept engine.
 
 ## What this is not
@@ -73,6 +74,12 @@ Do not put a personal absolute path into source files.
 | `python -m hellobluegk_cad freecad-detect` | Report whether a headless FreeCAD CLI binary is available |
 | `python -m hellobluegk_cad freecad-convert IN OUT` | Convert between STEP (`.step`/`.stp`), STL (`.stl`), and FCStd (`.fcstd`) via headless FreeCAD CLI |
 | `python -m hellobluegk_cad convert --kind length --value 50 --source mm --target m` | Convert units |
+| `python -m hellobluegk_cad gmsh-detect` | Report whether the Gmsh CLI is available and its version |
+| `python -m hellobluegk_cad gmsh-mesh IN OUT [--dim 2\|3] [--clmax SIZE]` | Mesh STEP, BREP, or STL into `.msh` (Gmsh 2.2) or CalculiX `.inp` |
+| `python -m hellobluegk_cad calculix-detect` | Report whether the CalculiX solver (`ccx`) is available and its version |
+| `python -m hellobluegk_cad calculix-solve FILE.inp [--output DIR]` | Run CalculiX on a deck and check the log, `.dat`, and `.frd` outputs |
+| `python -m hellobluegk_cad calculix-smoke --output DIR` | Solve a built-in single-element unit-cube deck and check displacements |
+| `python -m hellobluegk_cad phase3-smoke --output DIR` | Detect Gmsh and CalculiX, mesh the calibration cube, and run the CalculiX smoke deck |
 
 Successful calibration writes `calibration_cube_50mm.step` and
 `calibration_cube_50mm.stl` under the chosen output directory and validates
@@ -119,9 +126,62 @@ When a FreeCAD MCP session is used:
 3. Do not enable unrestricted Python execution.
 4. Do not change MCP security permissions from this repository.
 
+## Gmsh and CalculiX (Phase 3)
+
+Gmsh and CalculiX are optional system tools. They are not Python packages and
+are not installed by `uv sync`. The `CAD Tests` workflow installs both from apt
+on `ubuntu-latest` (`gmsh` and `calculix-ccx`) and runs the Phase 3 smoke check.
+
+### Linux
+
+```bash
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends gmsh calculix-ccx
+```
+
+Debian 13 (trixie) does not ship the `calculix-ccx` binary package. Install
+CalculiX from another source there, or point the sidecar at the solver with
+`HELLOBLUEGK_CCX_CMD`.
+
+The binaries can be named explicitly:
+
+```bash
+export HELLOBLUEGK_GMSH_CMD="/usr/bin/gmsh"
+export HELLOBLUEGK_CCX_CMD="/usr/bin/ccx"
+```
+
+### Verification
+
+```bash
+python -m hellobluegk_cad gmsh-detect
+python -m hellobluegk_cad calculix-detect
+python -m hellobluegk_cad calibrate --output Cad/output
+python -m hellobluegk_cad gmsh-mesh Cad/output/calibration_cube_50mm.step Cad/output/calibration_cube_50mm.msh
+python -m hellobluegk_cad gmsh-mesh Cad/output/calibration_cube_50mm.step Cad/output/calibration_cube_50mm.inp
+python -m hellobluegk_cad calculix-smoke --output Cad/output/calculix
+python -m hellobluegk_cad phase3-smoke --output Cad/output/phase3
+```
+
+`gmsh-mesh` defaults to a 3D volume mesh for STEP and BREP and a 2D surface
+mesh for STL, because an STL file has no solid to tetrahedralize. A requested
+3D mesh with no volume elements fails with `GMSH_VOLUME_MESH_MISSING`. The
+result reports node and element counts, element types, and the Gmsh quality
+histogram when Gmsh prints one.
+
+CalculiX can exit with status 0 after printing `*ERROR`, so `calculix-solve`
+accepts a run only when the log contains `Job finished`, contains no `*ERROR`,
+and non-empty `.dat` and `.frd` files were written. `calculix-detect` reads the
+version text from `ccx -v`, which exits non-zero even when the install is fine.
+
+The CalculiX smoke deck is one C3D8 unit cube. It checks that the solver runs
+and writes displacements. It is not a benchmark; benchmark validation is Phase 5.
+Gmsh `.inp` output also contains line (`T3D2`) and surface (`CPS3`) elements, so
+it is reported as a mesh and is not fed straight into the solver.
+
 ## Known limitations
 
 - CadQuery is optional for the .NET build; the dedicated `CAD Tests` GitHub Actions workflow installs `--extra cad` and fails if any CAD test is skipped.
+- Gmsh and CalculiX are optional system installs. Missing binaries report `GMSH_NOT_FOUND` or `CALCULIX_NOT_FOUND`; tests cover that path without skipping.
 - FreeCAD CLI is optional; headless conversion requires a local FreeCAD installation and is verified with subprocess mocks when FreeCAD is absent.
 - The calibration cube is a unit and export check. It is not engine geometry.
 - STEP reimport and STL mesh tolerances default to 0.05 mm on each bounding-box edge and 1 mm³ on volume.

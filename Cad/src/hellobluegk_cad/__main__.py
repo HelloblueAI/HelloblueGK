@@ -1,4 +1,4 @@
-"""CLI for optional CadQuery detection, calibration, mesh validation, and FreeCAD interop."""
+"""CLI for optional CadQuery detection, calibration, mesh validation, FreeCAD interop, and Gmsh/CalculiX."""
 
 from __future__ import annotations
 
@@ -6,19 +6,36 @@ import argparse
 import json
 import sys
 
+from .calculix_solver import (
+    DEFAULT_SOLVE_TIMEOUT_SECONDS,
+    detect_calculix,
+    run_calculix_safe,
+    run_calculix_smoke_safe,
+)
 from .detect import detect_cadquery
 from .errors import CadError
 from .freecad_interop import (
     DEFAULT_CONVERT_TIMEOUT_SECONDS,
-    DEFAULT_DETECT_TIMEOUT_SECONDS,
     convert_with_freecad_safe,
     detect_freecad,
+)
+from .freecad_interop import (
+    DEFAULT_DETECT_TIMEOUT_SECONDS as DEFAULT_FREECAD_DETECT_TIMEOUT_SECONDS,
+)
+from .gmsh_mesh import (
+    DEFAULT_DETECT_TIMEOUT_SECONDS as DEFAULT_GMSH_DETECT_TIMEOUT_SECONDS,
+)
+from .gmsh_mesh import (
+    DEFAULT_MESH_TIMEOUT_SECONDS,
+    detect_gmsh,
+    generate_mesh_safe,
 )
 from .mesh_validation import (
     DEFAULT_BBOX_TOLERANCE_MM,
     DEFAULT_VOLUME_TOLERANCE_MM3,
     validate_stl_mesh_safe,
 )
+from .phase3 import run_phase3_smoke_safe
 from .pipeline import run_calibration_cube_safe
 from .units import convert_length, convert_volume
 
@@ -31,7 +48,7 @@ def _print(payload: dict) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Optional CadQuery calibration, mesh validation, and FreeCAD tools. Not a performance solver."
+        description="Optional CadQuery calibration, mesh validation, FreeCAD, Gmsh, and CalculiX tools. Not a performance solver."
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -85,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     fc_detect.add_argument(
         "--timeout",
         type=float,
-        default=DEFAULT_DETECT_TIMEOUT_SECONDS,
+        default=DEFAULT_FREECAD_DETECT_TIMEOUT_SECONDS,
         help="Version check timeout in seconds.",
     )
 
@@ -102,6 +119,77 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_CONVERT_TIMEOUT_SECONDS,
         help="Conversion timeout in seconds.",
     )
+
+
+    gmsh_detect = sub.add_parser("gmsh-detect", help="Report whether the Gmsh mesh generator CLI is available.")
+    gmsh_detect.add_argument("--executable", help="Optional explicit Gmsh CLI path.")
+    gmsh_detect.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_GMSH_DETECT_TIMEOUT_SECONDS,
+        help="Version check timeout in seconds.",
+    )
+
+    gmsh_mesh = sub.add_parser(
+        "gmsh-mesh",
+        help="Mesh a STEP, BREP, or STL file with Gmsh into .msh or CalculiX .inp.",
+    )
+    gmsh_mesh.add_argument("input_path", help="Input STEP (.step/.stp), BREP (.brep), or STL (.stl) path.")
+    gmsh_mesh.add_argument("output_path", help="Output mesh path (.msh or .inp).")
+    gmsh_mesh.add_argument(
+        "--dim",
+        type=int,
+        choices=(2, 3),
+        default=None,
+        help="Mesh dimension: 2 surface or 3 volume. Default: 3 for STEP/BREP, 2 for STL.",
+    )
+    gmsh_mesh.add_argument("--clmax", type=float, default=None, help="Optional maximum element size.")
+    gmsh_mesh.add_argument("--executable", help="Optional explicit Gmsh CLI path.")
+    gmsh_mesh.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_MESH_TIMEOUT_SECONDS,
+        help="Mesh generation timeout in seconds.",
+    )
+
+    ccx_detect = sub.add_parser("calculix-detect", help="Report whether the CalculiX solver (ccx) is available.")
+    ccx_detect.add_argument("--executable", help="Optional explicit CalculiX solver path.")
+    ccx_detect.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_GMSH_DETECT_TIMEOUT_SECONDS,
+        help="Version check timeout in seconds.",
+    )
+
+    ccx_solve = sub.add_parser("calculix-solve", help="Run CalculiX on an .inp deck and check its outputs.")
+    ccx_solve.add_argument("input_path", help="CalculiX input deck (.inp).")
+    ccx_solve.add_argument("--output", help="Directory for the copied deck and solver outputs.")
+    ccx_solve.add_argument("--executable", help="Optional explicit CalculiX solver path.")
+    ccx_solve.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_SOLVE_TIMEOUT_SECONDS,
+        help="Solver timeout in seconds.",
+    )
+
+    ccx_smoke = sub.add_parser(
+        "calculix-smoke",
+        help="Solve the built-in unit-cube CalculiX smoke deck and check displacements.",
+    )
+    ccx_smoke.add_argument("--output", help="Output directory for the smoke deck and results.")
+    ccx_smoke.add_argument("--executable", help="Optional explicit CalculiX solver path.")
+    ccx_smoke.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_SOLVE_TIMEOUT_SECONDS,
+        help="Solver timeout in seconds.",
+    )
+
+    phase3 = sub.add_parser(
+        "phase3-smoke",
+        help="Detect Gmsh and CalculiX, mesh the calibration cube, and run the CalculiX smoke deck.",
+    )
+    phase3.add_argument("--output", help="Output directory for Phase 3 smoke artifacts.")
 
     args = parser.parse_args(argv)
 
@@ -131,6 +219,40 @@ def main(argv: list[str] | None = None) -> int:
                 timeout_seconds=args.timeout,
             )
         )
+    if args.command == "gmsh-detect":
+        return _print(detect_gmsh(args.executable, timeout_seconds=args.timeout))
+    if args.command == "gmsh-mesh":
+        return _print(
+            generate_mesh_safe(
+                args.input_path,
+                args.output_path,
+                dimension=args.dim,
+                mesh_size_max=args.clmax,
+                executable=args.executable,
+                timeout_seconds=args.timeout,
+            )
+        )
+    if args.command == "calculix-detect":
+        return _print(detect_calculix(args.executable, timeout_seconds=args.timeout))
+    if args.command == "calculix-solve":
+        return _print(
+            run_calculix_safe(
+                args.input_path,
+                output_dir=args.output,
+                executable=args.executable,
+                timeout_seconds=args.timeout,
+            )
+        )
+    if args.command == "calculix-smoke":
+        return _print(
+            run_calculix_smoke_safe(
+                args.output,
+                executable=args.executable,
+                timeout_seconds=args.timeout,
+            )
+        )
+    if args.command == "phase3-smoke":
+        return _print(run_phase3_smoke_safe(args.output))
     try:
         if args.kind == "length":
             converted = convert_length(args.value, args.source, args.target)
