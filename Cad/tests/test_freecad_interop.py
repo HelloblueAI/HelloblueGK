@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest import mock
+import unittest.mock
 
 from hellobluegk_cad.__main__ import main as cli_main
 from hellobluegk_cad.freecad_interop import (
@@ -24,8 +24,8 @@ class FreeCadDetectionTests(unittest.TestCase):
             stderr="",
         )
         with (
-            mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value="/usr/bin/freecadcmd"),
-            mock.patch("hellobluegk_cad.freecad_interop.subprocess.run", return_value=completed) as run_mock,
+            unittest.mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value="/usr/bin/freecadcmd"),
+            unittest.mock.patch("hellobluegk_cad.freecad_interop.subprocess.run", return_value=completed) as run_mock,
         ):
             result = detect_freecad()
 
@@ -41,8 +41,8 @@ class FreeCadDetectionTests(unittest.TestCase):
 
     def test_detect_freecad_reports_missing_when_not_installed(self) -> None:
         with (
-            mock.patch.dict("os.environ", {}, clear=False),
-            mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value=None),
+            unittest.mock.patch.dict("os.environ", {}, clear=False),
+            unittest.mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value=None),
         ):
             result = detect_freecad()
 
@@ -53,8 +53,8 @@ class FreeCadDetectionTests(unittest.TestCase):
 
     def test_detect_freecad_reports_timeout(self) -> None:
         with (
-            mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value="/usr/bin/freecadcmd"),
-            mock.patch(
+            unittest.mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value="/usr/bin/freecadcmd"),
+            unittest.mock.patch(
                 "hellobluegk_cad.freecad_interop.subprocess.run",
                 side_effect=subprocess.TimeoutExpired(cmd=["/usr/bin/freecadcmd", "--version"], timeout=1.0),
             ),
@@ -72,8 +72,8 @@ class FreeCadDetectionTests(unittest.TestCase):
             stderr="broken install",
         )
         with (
-            mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value="/usr/bin/freecadcmd"),
-            mock.patch("hellobluegk_cad.freecad_interop.subprocess.run", return_value=completed),
+            unittest.mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value="/usr/bin/freecadcmd"),
+            unittest.mock.patch("hellobluegk_cad.freecad_interop.subprocess.run", return_value=completed),
         ):
             result = detect_freecad()
 
@@ -109,8 +109,8 @@ class FreeCadConversionTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="ok", stderr="")
 
             with (
-                mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value="/usr/bin/freecadcmd"),
-                mock.patch("hellobluegk_cad.freecad_interop.subprocess.run", side_effect=fake_run),
+                unittest.mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value="/usr/bin/freecadcmd"),
+                unittest.mock.patch("hellobluegk_cad.freecad_interop.subprocess.run", side_effect=fake_run),
             ):
                 result = convert_with_freecad(src, dst, timeout_seconds=30.0)
 
@@ -127,7 +127,7 @@ class FreeCadConversionTests(unittest.TestCase):
             src = Path(tmp) / "part.step"
             dst = Path(tmp) / "part.stl"
             src.write_text("ISO-10303-21;\n", encoding="utf-8")
-            with mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value=None):
+            with unittest.mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value=None):
                 payload = convert_with_freecad_safe(src, dst)
             self.assertFalse(payload["ok"])
             self.assertEqual(payload["code"], "FREECAD_NOT_FOUND")
@@ -144,8 +144,8 @@ class FreeCadConversionTests(unittest.TestCase):
                 stderr="RuntimeError: invalid STEP",
             )
             with (
-                mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value="/usr/bin/freecadcmd"),
-                mock.patch("hellobluegk_cad.freecad_interop.subprocess.run", return_value=completed),
+                unittest.mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value="/usr/bin/freecadcmd"),
+                unittest.mock.patch("hellobluegk_cad.freecad_interop.subprocess.run", return_value=completed),
             ):
                 payload = convert_with_freecad_safe(src, dst)
             self.assertFalse(payload["ok"])
@@ -158,8 +158,8 @@ class FreeCadConversionTests(unittest.TestCase):
             dst = Path(tmp) / "part.stl"
             src.write_text("ISO-10303-21;\n", encoding="utf-8")
             with (
-                mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value="/usr/bin/freecadcmd"),
-                mock.patch(
+                unittest.mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value="/usr/bin/freecadcmd"),
+                unittest.mock.patch(
                     "hellobluegk_cad.freecad_interop.subprocess.run",
                     side_effect=subprocess.TimeoutExpired(cmd=["/usr/bin/freecadcmd", "convert.py"], timeout=5.0),
                 ),
@@ -180,8 +180,8 @@ class FreeCadConversionTests(unittest.TestCase):
                 stderr="",
             )
             with (
-                mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value="/usr/bin/freecadcmd"),
-                mock.patch("hellobluegk_cad.freecad_interop.subprocess.run", return_value=completed),
+                unittest.mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value="/usr/bin/freecadcmd"),
+                unittest.mock.patch("hellobluegk_cad.freecad_interop.subprocess.run", return_value=completed),
             ):
                 payload = convert_with_freecad_safe(src, dst)
             self.assertFalse(payload["ok"])
@@ -216,7 +216,7 @@ class FreeCadConversionTests(unittest.TestCase):
             )
 
     def test_cli_freecad_detect_and_convert_return_structured_json(self) -> None:
-        with mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value=None):
+        with unittest.mock.patch("hellobluegk_cad.freecad_interop.shutil.which", return_value=None):
             buf = io.StringIO()
             with redirect_stdout(buf):
                 code = cli_main(["freecad-detect"])
