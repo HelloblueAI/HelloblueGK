@@ -37,3 +37,19 @@
 *.tgz       binary
 *.woff      binary
 *.woff2     binary
+
+# Large-artifact policy (see Docs/Technical/REPRODUCIBILITY.md):
+# Git LFS is intentionally NOT enabled. No tracked file is a large simulation
+# binary, and enabling LFS filters would change checkout behavior for clones
+# and CI. Small text fixtures stay in git. Generated meshes, solver results,
+# and CFD fields are gitignored and published as GitHub Actions artifacts or
+# release assets instead. Mark future simulation binaries as binary if added.
+*.msh       binary
+*.frd       binary
+*.vtu       binary
+*.vtp       binary
+*.foam      binary
+*.stl       binary
+*.step      binary
+*.stp       binary
+*.fcstd     binary
