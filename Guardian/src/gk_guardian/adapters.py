@@ -62,6 +62,78 @@ def _normalize_single_benchmark(
     )
 
 
+def _issue(code: str, subject: str, message: str) -> dict[str, str]:
+    return {"code": code, "subject": subject, "message": message}
+
+
+def _type_name(value: Any) -> str:
+    return "null" if value is None else type(value).__name__
+
+
+def _collect_artifacts(
+    payload: Mapping[str, Any],
+    issues: list[dict[str, str]],
+) -> list[dict[str, Any]]:
+    """Collect artifact manifest entries, recording malformed containers/entries instead of dropping them."""
+    artifacts: list[dict[str, Any]] = []
+    if "artifacts" not in payload:
+        return artifacts
+    raw_artifacts = payload.get("artifacts")
+    if raw_artifacts is None:
+        return artifacts
+    if not isinstance(raw_artifacts, list):
+        issues.append(
+            _issue(
+                "MALFORMED_ARTIFACTS_CONTAINER",
+                "artifacts",
+                "Field 'artifacts' must be a list of artifact manifest objects, got "
+                f"{_type_name(raw_artifacts)}.",
+            )
+        )
+        return artifacts
+    for idx, item in enumerate(raw_artifacts):
+        if isinstance(item, Mapping):
+            artifacts.append(dict(item))
+        else:
+            issues.append(
+                _issue(
+                    "MALFORMED_ARTIFACT_ENTRY",
+                    f"artifacts[{idx}]",
+                    f"Artifact manifest entry artifacts[{idx}] must be an object, got "
+                    f"{_type_name(item)}; it was not silently ignored.",
+                )
+            )
+    return artifacts
+
+
+def _check_benchmark_entry(
+    label: str,
+    value: Any,
+    issues: list[dict[str, str]],
+) -> bool:
+    """Return True when a benchmark entry is an object; otherwise record a malformed-entry failure."""
+    if not isinstance(value, Mapping):
+        issues.append(
+            _issue(
+                "MALFORMED_BENCHMARK_ENTRY",
+                label,
+                f"Benchmark entry {label} must be an object, got {_type_name(value)}; "
+                "it was not silently ignored.",
+            )
+        )
+        return False
+    if not value:
+        issues.append(
+            _issue(
+                "MALFORMED_BENCHMARK_ENTRY",
+                label,
+                f"Benchmark entry {label} is an empty object with no benchmark structure.",
+            )
+        )
+        return False
+    return True
+
+
 def normalize_input(
     payload: Mapping[str, Any],
     *,
@@ -85,12 +157,8 @@ def normalize_input(
 
     env_info = _as_dict(payload.get("environment"))
 
-    raw_artifacts = payload.get("artifacts")
-    artifacts: list[dict[str, Any]] = []
-    if isinstance(raw_artifacts, list):
-        for item in raw_artifacts:
-            if isinstance(item, Mapping):
-                artifacts.append(dict(item))
+    structural_issues: list[dict[str, str]] = []
+    artifacts = _collect_artifacts(payload, structural_issues)
 
     # Format 1: Multi-benchmark evidence bundle (e.g., Phase 5.1 bundle or generic suite)
     raw_benchmarks = payload.get("benchmarks")
@@ -107,7 +175,7 @@ def normalize_input(
                 fallback_evidence_type=top_evidence_type,
             )
             for bench_key, bench_val in raw_benchmarks.items()
-            if isinstance(bench_val, Mapping)
+            if _check_benchmark_entry(f"benchmarks.{bench_key}", bench_val, structural_issues)
         ]
         return NormalizedEvidenceInput(
             input_format=input_format,
@@ -125,12 +193,13 @@ def normalize_input(
                 "code": payload.get("code"),
                 "message": payload.get("message"),
             },
+            structural_issues=structural_issues,
         )
 
     if isinstance(raw_benchmarks, list):
         benchmarks = []
         for idx, item in enumerate(raw_benchmarks):
-            if isinstance(item, Mapping):
+            if _check_benchmark_entry(f"benchmarks[{idx}]", item, structural_issues):
                 bench_name = _extract_str(item.get("benchmark")) or _extract_str(
                     item.get("name")
                 ) or f"benchmark_{idx}"
@@ -155,6 +224,18 @@ def normalize_input(
             raw_metadata={
                 "schema_version": payload.get("schema_version"),
             },
+            structural_issues=structural_issues,
+        )
+
+    # A present but non-container 'benchmarks' value is malformed and must not be silently ignored.
+    if "benchmarks" in payload:
+        structural_issues.append(
+            _issue(
+                "MALFORMED_BENCHMARKS_CONTAINER",
+                "benchmarks",
+                "Field 'benchmarks' must be an object or a list of benchmark objects, got "
+                f"{_type_name(raw_benchmarks)}.",
+            )
         )
 
     # Format 2: Single benchmark report (e.g., raw Phase 5 cantilever beam JSON)
@@ -180,4 +261,5 @@ def normalize_input(
         benchmarks=[single],
         artifacts=artifacts,
         raw_metadata={},
+        structural_issues=structural_issues,
     )

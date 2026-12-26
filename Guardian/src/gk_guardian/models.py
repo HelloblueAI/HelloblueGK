@@ -134,6 +134,7 @@ class NormalizedEvidenceInput:
     benchmarks: list[NormalizedBenchmark]
     artifacts: list[dict[str, Any]]
     raw_metadata: dict[str, Any] = field(default_factory=dict)
+    structural_issues: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

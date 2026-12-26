@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 import hashlib
 import math
+import os
 from pathlib import Path
 import re
 from typing import Any
@@ -1168,7 +1169,8 @@ def verify_artifacts(
     findings: list[Finding] = []
     base_dir = Path(artifacts_dir).resolve() if artifacts_dir is not None else None
 
-    if data.artifacts:
+    manifest_declared = bool(data.artifacts)
+    if manifest_declared:
         for item in data.artifacts:
             bench = str(item.get("benchmark") or "unknown")
             role = str(item.get("role") or "artifact")
@@ -1382,7 +1384,7 @@ def verify_artifacts(
                         message=f"Verified artifact '{rel_path}' SHA-256 ({actual_sha[:12]}...).",
                     )
                 )
-    else:
+    if not manifest_declared:
         findings.append(
             Finding(
                 code="MISSING_ARTIFACT_MANIFEST",
@@ -1441,4 +1443,336 @@ def verify_artifacts(
                         )
                     )
 
+    if manifest_declared:
+        _audit_referenced_sources(
+            data,
+            entries,
+            findings,
+            base_dir=base_dir,
+            source_path=data.source_path,
+        )
+
     return entries, findings
+
+
+def _normalize_rel_path(raw: str) -> str | None:
+    """Normalize a relative path string; return None when it traverses upward or is absolute."""
+    text = raw.strip().replace("\\", "/")
+    if not text or text.startswith("/"):
+        return None
+    parts = [part for part in text.split("/") if part not in ("", ".")]
+    if any(part == ".." for part in parts):
+        return None
+    if not parts:
+        return None
+    return "/".join(parts)
+
+
+def _is_absolute_ref(raw: str) -> bool:
+    text = raw.strip().replace("\\", "/")
+    return text.startswith("/") or (len(text) > 1 and text[1] == ":")
+
+
+def _safe_resolve_under(base: Path, rel: str) -> Path | None:
+    normalized = _normalize_rel_path(rel)
+    if normalized is None:
+        return None
+    resolved = (base / normalized).resolve()
+    try:
+        resolved.relative_to(base)
+    except ValueError:
+        return None
+    return resolved
+
+
+def _collect_source_references(
+    benchmark: NormalizedBenchmark,
+) -> tuple[list[tuple[str, str]], list[Finding]]:
+    """Return (role, path) source references declared by a benchmark, plus malformed-reference findings."""
+    refs: list[tuple[str, str]] = []
+    problems: list[Finding] = []
+    containers: list[tuple[str, dict[str, Any]]] = [("details", benchmark.details)]
+    if benchmark.raw is not benchmark.details:
+        containers.append(("benchmark", benchmark.raw))
+
+    seen: set[tuple[str, str]] = set()
+    for where, container in containers:
+        for key in _SOURCE_PATH_KEYS:
+            if key not in container:
+                continue
+            value = container.get(key)
+            if isinstance(value, str) and value.strip():
+                item = (key, value.strip())
+                if item not in seen:
+                    seen.add(item)
+                    refs.append(item)
+            else:
+                problems.append(
+                    Finding(
+                        code="MALFORMED_SOURCE_ARTIFACT_REFERENCE",
+                        category="failed",
+                        subject=f"{benchmark.name}.{key}",
+                        message=(
+                            f"Source artifact reference '{where}.{key}' must be a non-empty "
+                            f"string path, got {value!r}."
+                        ),
+                    )
+                )
+
+        if "source_artifacts" not in container:
+            continue
+        raw_sources = container.get("source_artifacts")
+        extracted: list[Any]
+        if isinstance(raw_sources, str):
+            extracted = [raw_sources]
+        elif isinstance(raw_sources, list):
+            extracted = list(raw_sources)
+        elif isinstance(raw_sources, dict):
+            extracted = list(raw_sources.values())
+        else:
+            extracted = []
+            problems.append(
+                Finding(
+                    code="MALFORMED_SOURCE_ARTIFACT_REFERENCE",
+                    category="failed",
+                    subject=f"{benchmark.name}.source_artifacts",
+                    message=(
+                        "Field 'source_artifacts' must be a path string, list, or object, "
+                        f"got {type(raw_sources).__name__}."
+                    ),
+                )
+            )
+        for idx, item_value in enumerate(extracted):
+            path_value: Any = item_value
+            if isinstance(item_value, dict):
+                path_value = item_value.get("path", item_value.get("relative_path"))
+            if isinstance(path_value, str) and path_value.strip():
+                item = ("source_artifacts", path_value.strip())
+                if item not in seen:
+                    seen.add(item)
+                    refs.append(item)
+            else:
+                problems.append(
+                    Finding(
+                        code="MALFORMED_SOURCE_ARTIFACT_REFERENCE",
+                        category="failed",
+                        subject=f"{benchmark.name}.source_artifacts[{idx}]",
+                        message=(
+                            f"Source artifact reference 'source_artifacts[{idx}]' must be a "
+                            f"non-empty string path, got {item_value!r}."
+                        ),
+                    )
+                )
+    return refs, problems
+
+
+def _manifest_match(
+    ref_path: str,
+    *,
+    role: str,
+    manifest: list[ArtifactAuditEntry],
+    base_dir: Path | None,
+    report_dir: Path | None,
+) -> ArtifactAuditEntry | None:
+    """Find the manifest entry that is the same file as ref_path. Basename-only similarity never matches."""
+    candidates = [entry for entry in manifest if entry.path and entry.path != "None"]
+
+    if role == "case_dir":
+        # A case directory is covered only by manifest files located inside that exact directory.
+        ref_norm = _normalize_rel_path(ref_path) if not _is_absolute_ref(ref_path) else None
+        for entry in candidates:
+            entry_norm = _normalize_rel_path(entry.path)
+            if ref_norm is not None and entry_norm is not None and entry_norm.startswith(ref_norm + "/"):
+                return entry
+            if base_dir is not None and _is_absolute_ref(ref_path) and entry_norm is not None:
+                case_resolved = Path(ref_path).resolve()
+                entry_resolved = _safe_resolve_under(base_dir, entry.path)
+                if entry_resolved is not None:
+                    try:
+                        entry_resolved.relative_to(case_resolved)
+                    except ValueError:
+                        continue
+                    if entry_resolved != case_resolved:
+                        return entry
+        return None
+
+    if not _is_absolute_ref(ref_path):
+        ref_norm = _normalize_rel_path(ref_path)
+        if ref_norm is None:
+            return None
+        for entry in candidates:
+            if _normalize_rel_path(entry.path) == ref_norm:
+                return entry
+        # Relative references may be relative to the report file or to the artifacts directory;
+        # accept only when both resolve to the identical file on disk.
+        ref_locations: list[Path] = []
+        for root in (base_dir, report_dir):
+            if root is None:
+                continue
+            located = _safe_resolve_under(root, ref_path)
+            if located is not None and located.is_file():
+                ref_locations.append(located)
+        if base_dir is not None:
+            for entry in candidates:
+                entry_resolved = _safe_resolve_under(base_dir, entry.path)
+                if entry_resolved is None or not entry_resolved.is_file():
+                    continue
+                for located in ref_locations:
+                    if located == entry_resolved or os.path.samefile(located, entry_resolved):
+                        return entry
+        return None
+
+    # Absolute reference: it must resolve to the same on-disk file as a manifest entry.
+    if base_dir is None:
+        return None
+    ref_resolved = Path(ref_path).resolve()
+    if not ref_resolved.is_file():
+        return None
+    try:
+        ref_resolved.relative_to(base_dir)
+    except ValueError:
+        return None
+    for entry in candidates:
+        entry_resolved = _safe_resolve_under(base_dir, entry.path)
+        if entry_resolved is None or not entry_resolved.is_file():
+            continue
+        if entry_resolved == ref_resolved or os.path.samefile(entry_resolved, ref_resolved):
+            return entry
+    return None
+
+
+def _audit_referenced_sources(
+    data: NormalizedEvidenceInput,
+    entries: list[ArtifactAuditEntry],
+    findings: list[Finding],
+    *,
+    base_dir: Path | None,
+    source_path: str | None,
+) -> None:
+    """Cross-check every source file referenced by every benchmark against the artifact manifest.
+
+    Runs even when the manifest is non-empty, so valid verified artifacts can never hide a
+    referenced source file that is missing, ephemeral, unaccounted for, or unverified.
+    """
+    manifest = list(entries)
+    report_dir: Path | None = None
+    if source_path:
+        candidate_report = Path(source_path)
+        if candidate_report.is_file():
+            report_dir = candidate_report.resolve().parent
+
+    for bench in data.benchmarks:
+        refs, problems = _collect_source_references(bench)
+        findings.extend(problems)
+        for role, ref_path in refs:
+            subject = f"{bench.name}.{role}"
+            if is_ephemeral_path(ref_path):
+                entries.append(
+                    ArtifactAuditEntry(
+                        benchmark=bench.name,
+                        role=role,
+                        path=ref_path,
+                        status=STATUS_MISSING,
+                        message="Referenced source points to an ephemeral CI/temp path; persisted artifacts cannot substitute for it.",
+                    )
+                )
+                findings.append(
+                    Finding(
+                        code="EPHEMERAL_SOURCE_ARTIFACT",
+                        category="missing",
+                        subject=subject,
+                        message=(
+                            f"Source artifact '{role}' points to unavailable ephemeral path "
+                            f"'{ref_path}'; other verified artifacts do not cover it."
+                        ),
+                    )
+                )
+                continue
+
+            if not _is_absolute_ref(ref_path) and _normalize_rel_path(ref_path) is None:
+                entries.append(
+                    ArtifactAuditEntry(
+                        benchmark=bench.name,
+                        role=role,
+                        path=ref_path,
+                        status=STATUS_FAIL,
+                        message="Referenced source path is unsafe (path traversal) and was rejected.",
+                    )
+                )
+                findings.append(
+                    Finding(
+                        code="UNSAFE_SOURCE_ARTIFACT_PATH",
+                        category="failed",
+                        subject=subject,
+                        message=f"Rejected unsafe source artifact reference '{role}' ('{ref_path}').",
+                    )
+                )
+                continue
+
+            match = _manifest_match(
+                ref_path,
+                role=role,
+                manifest=manifest,
+                base_dir=base_dir,
+                report_dir=report_dir,
+            )
+            if match is None:
+                entries.append(
+                    ArtifactAuditEntry(
+                        benchmark=bench.name,
+                        role=role,
+                        path=ref_path,
+                        status=STATUS_MISSING,
+                        message="Referenced source file is not accounted for by any artifact manifest entry.",
+                    )
+                )
+                findings.append(
+                    Finding(
+                        code="UNACCOUNTED_SOURCE_ARTIFACT",
+                        category="missing",
+                        subject=subject,
+                        message=(
+                            f"Source artifact '{role}' ('{ref_path}') referenced by benchmark "
+                            f"'{bench.name}' is not covered by any artifact manifest entry with a "
+                            "verified SHA-256 hash."
+                        ),
+                    )
+                )
+                continue
+
+            if match.status == STATUS_PASS:
+                findings.append(
+                    Finding(
+                        code="SOURCE_ARTIFACT_ACCOUNTED",
+                        category="passed",
+                        subject=subject,
+                        message=(
+                            f"Source artifact '{role}' ('{ref_path}') is covered by verified "
+                            f"manifest artifact '{match.path}'."
+                        ),
+                    )
+                )
+            elif match.status == STATUS_FAIL:
+                findings.append(
+                    Finding(
+                        code="SOURCE_ARTIFACT_INTEGRITY_FAILED",
+                        category="failed",
+                        subject=subject,
+                        message=(
+                            f"Source artifact '{role}' ('{ref_path}') maps to manifest artifact "
+                            f"'{match.path}', which failed integrity verification."
+                        ),
+                    )
+                )
+            else:
+                findings.append(
+                    Finding(
+                        code="SOURCE_ARTIFACT_NOT_VERIFIED",
+                        category="missing",
+                        subject=subject,
+                        message=(
+                            f"Source artifact '{role}' ('{ref_path}') maps to manifest artifact "
+                            f"'{match.path}', which is missing or not verified on disk."
+                        ),
+                    )
+                )

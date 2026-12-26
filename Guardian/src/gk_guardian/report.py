@@ -2,9 +2,29 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import json
+import os
+from pathlib import Path
+from typing import Any
 
 from .models import GuardianReport
+
+_PROTECTED_PATH_KEYS = frozenset(
+    {
+        "path",
+        "relative_path",
+        "inp_path",
+        "dat_path",
+        "foam_file",
+        "case_dir",
+        "mesh_path",
+        "result_path",
+        "source_artifacts",
+        "artifacts",
+    }
+)
+
 
 
 def _fmt_num(val: float | None) -> str:
@@ -144,3 +164,156 @@ def render_markdown_report(report: GuardianReport) -> str:
 
     lines.append("")
     return "\n".join(lines)
+
+
+class UnsafeOutputPathError(ValueError):
+    """Raised when a Guardian output path would overwrite an input, evidence, or another output."""
+
+
+def _resolved(path: str | Path) -> Path:
+    return Path(path).expanduser().resolve()
+
+
+def _same_existing_file(left: Path, right: Path) -> bool:
+    try:
+        return left.exists() and right.exists() and os.path.samefile(left, right)
+    except OSError:
+        return False
+
+
+def _is_within(path: Path, directory: Path) -> bool:
+    if path == directory:
+        return True
+    try:
+        path.relative_to(directory)
+    except ValueError:
+        return False
+    return True
+
+
+def _iter_declared_paths(value: Any) -> list[str]:
+    found: list[str] = []
+    if isinstance(value, str):
+        if value.strip():
+            found.append(value.strip())
+    elif isinstance(value, Mapping):
+        for key in ("path", "relative_path"):
+            item = value.get(key)
+            if isinstance(item, str) and item.strip():
+                found.append(item.strip())
+        for item in value.values():
+            if isinstance(item, (list, Mapping)):
+                found.extend(_iter_declared_paths(item))
+    elif isinstance(value, list):
+        for item in value:
+            found.extend(_iter_declared_paths(item))
+    return found
+
+
+def collect_protected_evidence_paths(
+    input_path: str | Path,
+    *,
+    artifacts_dir: str | Path | None = None,
+) -> list[Path]:
+    """Return resolved input and referenced evidence file paths that outputs must never overwrite."""
+    protected: list[Path] = [_resolved(input_path)]
+    report_dir = _resolved(input_path).parent
+    roots = [report_dir]
+    if artifacts_dir is not None:
+        roots.append(_resolved(artifacts_dir))
+
+    payload: Any = None
+    try:
+        payload = json.loads(Path(input_path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        payload = None
+
+    declared: list[str] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, Mapping):
+            for key, value in node.items():
+                if key in _PROTECTED_PATH_KEYS:
+                    declared.extend(_iter_declared_paths(value))
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(payload)
+    for raw in declared:
+        candidate = Path(raw)
+        if candidate.is_absolute():
+            protected.append(_resolved(candidate))
+        else:
+            for root in roots:
+                protected.append(_resolved(root / candidate))
+    return protected
+
+
+def check_output_path_safety(
+    output_path: str | Path,
+    *,
+    input_path: str | Path,
+    artifacts_dir: str | Path | None = None,
+    other_output_path: str | Path | None = None,
+    label: str = "output",
+) -> None:
+    """Refuse output paths that resolve onto the input report, evidence files, or the artifacts directory."""
+    target = _resolved(output_path)
+    input_resolved = _resolved(input_path)
+    if target == input_resolved or _same_existing_file(target, input_resolved):
+        raise UnsafeOutputPathError(
+            f"Refusing to write {label} '{output_path}': it resolves to the input report '{input_path}'."
+        )
+
+    if artifacts_dir is not None:
+        artifacts_root = _resolved(artifacts_dir)
+        if _is_within(target, artifacts_root):
+            raise UnsafeOutputPathError(
+                f"Refusing to write {label} '{output_path}': it is inside the artifacts directory "
+                f"'{artifacts_dir}'."
+            )
+
+    for protected in collect_protected_evidence_paths(input_path, artifacts_dir=artifacts_dir):
+        if target == protected or _same_existing_file(target, protected):
+            raise UnsafeOutputPathError(
+                f"Refusing to write {label} '{output_path}': it resolves to evidence file '{protected}'."
+            )
+
+    if other_output_path is not None:
+        other = _resolved(other_output_path)
+        if target == other or _same_existing_file(target, other):
+            raise UnsafeOutputPathError(
+                f"Refusing to write {label} '{output_path}': --json-out and --md-out resolve to the same path."
+            )
+
+
+def write_report_output(
+    output_path: str | Path,
+    text: str,
+    *,
+    input_path: str | Path,
+    artifacts_dir: str | Path | None = None,
+    other_output_path: str | Path | None = None,
+    label: str = "output",
+) -> None:
+    """Write a report only after the output path passes the read-only overwrite guard."""
+    check_output_path_safety(
+        output_path,
+        input_path=input_path,
+        artifacts_dir=artifacts_dir,
+        other_output_path=other_output_path,
+        label=label,
+    )
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    # Re-check after directory creation in case the path changed underneath, then write.
+    check_output_path_safety(
+        output_path,
+        input_path=input_path,
+        artifacts_dir=artifacts_dir,
+        other_output_path=other_output_path,
+        label=label,
+    )
+    out_path.write_text(text, encoding="utf-8")

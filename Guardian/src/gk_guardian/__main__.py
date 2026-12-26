@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import sys
 
 from .models import VERDICT_FAILED, VERDICT_INCOMPLETE, VERDICT_VERIFIED
-from .report import render_json_report, render_markdown_report
+from .report import (
+    UnsafeOutputPathError,
+    check_output_path_safety,
+    render_json_report,
+    render_markdown_report,
+    write_report_output,
+)
 from .verifier import verify_report_file
 
 
@@ -75,15 +80,44 @@ def main(argv: list[str] | None = None) -> int:
         json_text = render_json_report(report)
         md_text = render_markdown_report(report)
 
-        if args.json_out:
-            out_path = Path(args.json_out)
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(json_text, encoding="utf-8")
-
-        if args.md_out:
-            out_path = Path(args.md_out)
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(md_text, encoding="utf-8")
+        try:
+            if args.json_out:
+                check_output_path_safety(
+                    args.json_out,
+                    input_path=args.report_json,
+                    artifacts_dir=args.artifacts_dir,
+                    other_output_path=args.md_out,
+                    label="--json-out",
+                )
+            if args.md_out:
+                check_output_path_safety(
+                    args.md_out,
+                    input_path=args.report_json,
+                    artifacts_dir=args.artifacts_dir,
+                    other_output_path=args.json_out,
+                    label="--md-out",
+                )
+            if args.json_out:
+                write_report_output(
+                    args.json_out,
+                    json_text,
+                    input_path=args.report_json,
+                    artifacts_dir=args.artifacts_dir,
+                    other_output_path=args.md_out,
+                    label="--json-out",
+                )
+            if args.md_out:
+                write_report_output(
+                    args.md_out,
+                    md_text,
+                    input_path=args.report_json,
+                    artifacts_dir=args.artifacts_dir,
+                    other_output_path=args.json_out,
+                    label="--md-out",
+                )
+        except UnsafeOutputPathError as exc:
+            sys.stderr.write(f"gk-guardian: {exc}\n")
+            return 1
 
         if args.format == "json":
             sys.stdout.write(json_text)
