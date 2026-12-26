@@ -36,7 +36,6 @@ from hellobluegk_cad.phase5 import (
     run_fea_benchmarks_safe,
     run_fea_cantilever_benchmark,
     run_fea_tension_benchmark,
-    run_phase5_benchmarks,
     run_phase5_benchmarks_safe,
     write_poiseuille_case,
 )
