@@ -264,3 +264,16 @@ CEO_UPDATE_EMAIL.md
 # Blender generated output
 Visualization/Blender/renders/
 Visualization/Blender/cache/
+
+## Reproducible engineering environment output ##
+# Generated benchmark, evidence, and Guardian audit output. Do not commit
+# bulky simulation artifacts. Tracked fixtures are unaffected: no tracked
+# file uses these extensions or directories.
+repro-output/
+benchmark-output/
+hellobluegk-repro-output/
+*.msh
+*.frd
+*.vtu
+*.vtp
+*.foam

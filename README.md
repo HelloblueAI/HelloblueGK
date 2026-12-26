@@ -71,6 +71,7 @@ cd WebAPI && dotnet run
 | **Deploy your own instance** | [Docs/Deployment/DEPLOY_TO_RENDER.md](Docs/Deployment/DEPLOY_TO_RENDER.md) |
 | **Reproduce CI locally** | [Docs/Technical/TESTING_LOCALLY.md](Docs/Technical/TESTING_LOCALLY.md) |
 | **Use the CAD and simulation sidecar** | [Docs/Technical/CAD_INTEGRATION.md](Docs/Technical/CAD_INTEGRATION.md) |
+| **Reproduce the engineering benchmarks in a container** | [Docs/Technical/REPRODUCIBILITY.md](Docs/Technical/REPRODUCIBILITY.md) |
 | **Audit a benchmark report with Guardian** | [Guardian/README.md](Guardian/README.md) |
 
 ---
@@ -472,6 +473,7 @@ gates. [CONTRIBUTING.md](CONTRIBUTING.md) describes the first-hour path and how 
 | [Docs/Technical/TECHNICAL_LIMITATIONS_AND_ROADMAP.md](Docs/Technical/TECHNICAL_LIMITATIONS_AND_ROADMAP.md) | Known limitations and development roadmap |
 | [Docs/Technical/VALIDATION_AND_BENCHMARKS.md](Docs/Technical/VALIDATION_AND_BENCHMARKS.md) | Validation results and benchmark data |
 | [Docs/Technical/CAD_INTEGRATION.md](Docs/Technical/CAD_INTEGRATION.md) | CAD sidecar setup, phases 1–5.1, benchmarks, and evidence bundles |
+| [Docs/Technical/REPRODUCIBILITY.md](Docs/Technical/REPRODUCIBILITY.md) | Container build, one-command benchmark reproduction, and light-clone policy |
 | [Cad/README.md](Cad/README.md) | Scope of the optional CAD sidecar |
 | [Guardian/README.md](Guardian/README.md) | GK Guardian checks, CLI exit codes, and limitations |
 | [Guardian/examples/cantilever_beam_guardian_report.md](Guardian/examples/cantilever_beam_guardian_report.md) | Guardian report for the Phase 5 cantilever beam JSON |
