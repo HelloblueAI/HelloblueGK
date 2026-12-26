@@ -1,0 +1,27 @@
+# Build-context ignore rules for Docker/Dockerfile.engineering only.
+# BuildKit uses this file instead of the repository .dockerignore, which
+# excludes .git. The engineering image keeps .git so the Phase 5.1 evidence
+# bundle can record git provenance. The tracked .gitignore file is kept too,
+# otherwise the copied working tree would look dirty to git.
+
+# Local secrets and environment overrides must never enter the build context.
+.env
+.env.*
+appsettings.*.json
+*secrets*
+*credentials*
+*passwords*
+
+# Python and tool caches
+**/.venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+
+# Generated outputs
+Cad/output/
+repro-output/
+benchmark-output/
+**/bin
+**/obj
+*.log

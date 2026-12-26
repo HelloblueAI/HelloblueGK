@@ -1,0 +1,75 @@
+# Reproducible engineering environment for HelloblueGK.
+# Lets an independent developer clone the repo, build one image, and rerun the
+# CAD and GK Guardian test suites, the Phase 5 analytical benchmarks, the
+# Phase 5.1 SHA-256 evidence bundle, and the GK Guardian audit without
+# installing Gmsh, CalculiX, OpenFOAM, ParaView, or Python packages by hand.
+#
+# Build from the repository root (see Docker/Dockerfile.engineering.dockerignore):
+#   docker build -f Docker/Dockerfile.engineering -t hellobluegk-engineering .
+#   mkdir -p repro-output
+#   docker run --rm -v "$PWD/repro-output:/output" hellobluegk-engineering
+#
+# Base matches the runner used by .github/workflows/cad-tests.yml (ubuntu-24.04),
+# which ships gmsh, calculix-ccx, openfoam, paraview, and python3-paraview in apt.
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    PYTHONPATH=/app/Cad/src:/app/Guardian/src \
+    QT_QPA_PLATFORM=offscreen \
+    WM_PROJECT_DIR=/usr/share/openfoam \
+    HELLOBLUEGK_REPRO_OUTPUT=/output
+
+# Same system packages as cad-tests.yml, plus Python 3.12, git (provenance),
+# and curl/ca-certificates. zlib and libjpeg headers are needed because Pillow
+# is pinned to an upstream git commit and builds from source; CadQuery/OCP
+# links against libGL at import. build-essential provides the C compiler
+# that GitHub-hosted runners already have and that this Pillow source build needs.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        curl \
+        git \
+        python3.12 \
+        python3.12-venv \
+        python3.12-dev \
+        zlib1g-dev \
+        libjpeg-dev \
+        libgl1 \
+        gmsh \
+        calculix-ccx \
+        openfoam \
+        paraview \
+        python3-paraview \
+    && rm -rf /var/lib/apt/lists/*
+
+# uv pinned to the version used by .github/workflows/cad-tests.yml.
+COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /usr/local/bin/uv
+
+WORKDIR /app
+
+# Dependency layer first so source edits do not re-resolve the lockfile.
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --extra cad --no-install-project
+
+# Copy the whole checkout, including .git, so the working tree matches the
+# commit and Phase 5.1 provenance records git.dirty=false for a clean clone.
+# Remote URLs are dropped so a clone URL that embeds credentials is never
+# stored in the image.
+COPY . ./
+RUN uv sync --frozen --extra cad \
+    && chmod +x ./scripts/reproduce-benchmarks.sh \
+    && (git remote remove origin || true) \
+    && git config --system --add safe.directory /app \
+    && mkdir -p /output \
+    && chmod -R a+rwX /app /output
+
+ENV PATH="/app/.venv/bin:${PATH}"
+
+VOLUME ["/output"]
+
+ENTRYPOINT ["/app/scripts/reproduce-benchmarks.sh"]

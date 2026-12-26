@@ -1,0 +1,104 @@
+name: Reproducible Engineering Environment
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, develop, production-deployment]
+    paths:
+      - 'Docker/Dockerfile.engineering'
+      - 'Docker/Dockerfile.engineering.dockerignore'
+      - 'scripts/reproduce-benchmarks.sh'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'Cad/**'
+      - 'Guardian/**'
+      - '.github/workflows/repro-env.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  repro-env:
+    name: Reproducible Engineering Environment
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build engineering image
+        run: docker build -f Docker/Dockerfile.engineering -t hellobluegk-engineering .
+
+      - name: Run one-command reproduction inside the container
+        run: |
+          mkdir -p "$RUNNER_TEMP/repro-output"
+          chmod a+rwx "$RUNNER_TEMP/repro-output"
+          docker run --rm \
+            -v "$RUNNER_TEMP/repro-output:/output" \
+            -e GITHUB_ACTIONS \
+            -e GITHUB_SHA \
+            -e GITHUB_REF \
+            -e GITHUB_REPOSITORY \
+            -e GITHUB_RUN_ID \
+            -e GITHUB_SERVER_URL \
+            -e GITHUB_WORKFLOW \
+            -e GITHUB_RUN_ATTEMPT \
+            -e GITHUB_JOB \
+            hellobluegk-engineering
+
+      - name: Check reproduction outputs
+        run: |
+          OUT="$RUNNER_TEMP/repro-output"
+          test -f "$OUT/phase5/phase5-evidence.json"
+          test -f "$OUT/phase5/phase5-benchmark-report.md"
+          test -s "$OUT/guardian-audit/guardian-report.md"
+          test -s "$OUT/guardian-audit/guardian-report.json"
+          test -f "$OUT/guardian-audit/guardian-verdict.txt"
+          test -f "$OUT/reproduction-summary.txt"
+          echo "----- reproduction summary -----"
+          cat "$OUT/reproduction-summary.txt"
+          echo "----- guardian verdict -----"
+          cat "$OUT/guardian-audit/guardian-verdict.txt"
+          grep -E '^cad_tests: ran=[1-9][0-9]* failures=0 errors=0 skipped=0$' "$OUT/reproduction-summary.txt"
+          grep -E '^guardian_tests: ran=[1-9][0-9]* failures=0 errors=0 skipped=0$' "$OUT/reproduction-summary.txt"
+          grep -E '^sha256_verification: ok=True ' "$OUT/reproduction-summary.txt"
+          # Guardian reports must stay outside the artifacts directory.
+          if find "$OUT/phase5" -name 'guardian-report.*' | grep -q .; then
+            echo "Guardian report was written inside the artifacts directory"
+            exit 1
+          fi
+          echo "REPRO_ENV_CI_OUTPUTS_OK"
+
+      - name: Publish reproduction summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/repro-output/reproduction-summary.txt" ]; then
+            {
+              echo '## Reproducible engineering environment'
+              echo ''
+              echo '```'
+              cat "$RUNNER_TEMP/repro-output/reproduction-summary.txt"
+              echo '```'
+              if [ -f "$RUNNER_TEMP/repro-output/guardian-audit/guardian-verdict.txt" ]; then
+                echo ''
+                echo '```'
+                cat "$RUNNER_TEMP/repro-output/guardian-audit/guardian-verdict.txt"
+                echo '```'
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload reproduction output
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reproducible-engineering-output
+          path: ${{ runner.temp }}/repro-output
+          retention-days: 30
+          if-no-files-found: error
