@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .calculix_solver import (
-    DEFAULT_DETECT_TIMEOUT_SECONDS as CALCULIX_DEFAULT_TIMEOUT,
+    DEFAULT_SOLVE_TIMEOUT_SECONDS as CALCULIX_DEFAULT_TIMEOUT,
     detect_calculix,
     parse_dat_displacements,
     run_calculix,
@@ -20,7 +20,7 @@ from .calculix_solver import (
 from .errors import CadError
 from .openfoam_cfd import (
     BLOCKMESH_ENV,
-    DEFAULT_DETECT_TIMEOUT_SECONDS as OPENFOAM_DEFAULT_TIMEOUT,
+    DEFAULT_SOLVE_TIMEOUT_SECONDS as OPENFOAM_DEFAULT_TIMEOUT,
     ICOFOAM_ENV,
     _build_openfoam_env,
     _fatal_error_lines,
@@ -32,7 +32,7 @@ from .openfoam_cfd import (
     parse_blockmesh_stats,
 )
 from .paraview_viz import (
-    DEFAULT_DETECT_TIMEOUT_SECONDS as PARAVIEW_DEFAULT_TIMEOUT,
+    DEFAULT_INSPECT_TIMEOUT_SECONDS as PARAVIEW_DEFAULT_TIMEOUT,
     detect_paraview,
     inspect_with_paraview,
 )
