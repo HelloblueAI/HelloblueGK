@@ -171,6 +171,258 @@ def is_ephemeral_path(raw_path: str) -> bool:
     return any(marker in lowered for marker in _EPHEMERAL_PATH_MARKERS)
 
 
+_DIMENSIONLESS_UNIT_LABELS = frozenset({"dimensionless", "1", "-", "none", "unitless"})
+
+
+def _direct_error_metric_pairs(benchmark: NormalizedBenchmark) -> dict[str, str]:
+    """Map direct error metric '<name>' to its measured key '<name>_error'.
+
+    Phase 5 reports a dimensionless profile error (e.g. 'velocity_profile_l2') in
+    'relative_error' and 'tolerance', while the measured value is stored as
+    'velocity_profile_l2_error' and there is no separate analytical reference because the
+    analytical error is identically zero. Only this exact shape is treated as a direct
+    error metric; anything else keeps the standard measured-vs-analytical checks.
+    """
+    pairs: dict[str, str] = {}
+    stems = set(benchmark.relative_error) | set(benchmark.tolerance)
+    for stem in stems:
+        if not isinstance(stem, str) or not stem:
+            continue
+        error_key = f"{stem}_error"
+        if stem in benchmark.measured or stem in benchmark.analytical:
+            continue
+        if error_key not in benchmark.measured:
+            continue
+        if (
+            error_key in benchmark.analytical
+            or error_key in benchmark.relative_error
+            or error_key in benchmark.tolerance
+        ):
+            continue
+        pairs[stem] = error_key
+    return pairs
+
+
+def _verify_direct_error_metric(
+    benchmark: NormalizedBenchmark,
+    stem: str,
+    error_key: str,
+) -> tuple[MetricVerification, list[Finding], bool]:
+    """Verify a direct dimensionless error/residual metric without inventing an analytical value."""
+    findings: list[Finding] = []
+    issues: list[str] = []
+    subject = f"{benchmark.name}.{stem}"
+    metric_passed = True
+
+    unit, unit_source = _resolve_metric_unit(stem, benchmark.units)
+    if unit_source == "missing":
+        explicit_error_unit = benchmark.units.get(error_key)
+        if isinstance(explicit_error_unit, str) and explicit_error_unit.strip():
+            unit, unit_source = explicit_error_unit.strip(), "explicit"
+    if unit_source == "missing":
+        # A relative/L2 error is intentionally dimensionless.
+        unit, unit_source = "dimensionless", "direct_error_metric"
+    elif unit_source == "explicit" and _normalize_unit_label(unit or "") not in _DIMENSIONLESS_UNIT_LABELS:
+        metric_passed = False
+        issues.append(f"Direct error metric declares a non-dimensionless unit ({unit}).")
+        findings.append(
+            Finding(
+                code="UNIT_CONFLICT",
+                category="failed",
+                subject=subject,
+                message=(
+                    f"Direct error metric '{stem}' is dimensionless, but its declared unit "
+                    f"is '{unit}'."
+                ),
+            )
+        )
+    elif unit_source == "conflict":
+        metric_passed = False
+        issues.append(f"Conflicting unit declarations ({unit}).")
+        findings.append(
+            Finding(
+                code="UNIT_CONFLICT",
+                category="failed",
+                subject=subject,
+                message=f"Metric '{stem}' has conflicting unit declarations: {unit}.",
+            )
+        )
+
+    measured_err: float | None = None
+    raw_measured = benchmark.measured.get(error_key)
+    if not is_finite_number(raw_measured) or float(raw_measured) < 0.0:
+        metric_passed = False
+        issues.append(f"Corrupted measured error value: {raw_measured!r}.")
+        findings.append(
+            Finding(
+                code="CORRUPTED_MEASURED_VALUE",
+                category="failed",
+                subject=f"{benchmark.name}.{error_key}",
+                message=(
+                    f"Measured direct error '{error_key}' must be a finite non-negative "
+                    f"number, got {raw_measured!r}."
+                ),
+            )
+        )
+    else:
+        measured_err = float(raw_measured)
+
+    reported_err: float | None = None
+    if stem in benchmark.relative_error:
+        raw_reported = benchmark.relative_error.get(stem)
+        if not is_finite_number(raw_reported) or float(raw_reported) < 0.0:
+            metric_passed = False
+            issues.append(f"Corrupted reported relative_error: {raw_reported!r}.")
+            findings.append(
+                Finding(
+                    code="CORRUPTED_REPORTED_ERROR",
+                    category="failed",
+                    subject=subject,
+                    message=(
+                        f"Reported relative_error for '{stem}' must be a finite "
+                        f"non-negative number, got {raw_reported!r}."
+                    ),
+                )
+            )
+        else:
+            reported_err = float(raw_reported)
+    else:
+        metric_passed = False
+        issues.append("Missing reported relative_error.")
+        findings.append(
+            Finding(
+                code="MISSING_REPORTED_ERROR",
+                category="missing",
+                subject=subject,
+                message=f"Direct error metric '{stem}' is missing from 'relative_error'.",
+            )
+        )
+
+    tol_val: float | None = None
+    if stem not in benchmark.tolerance:
+        metric_passed = False
+        issues.append("Missing tolerance threshold.")
+        findings.append(
+            Finding(
+                code="MISSING_TOLERANCE",
+                category="missing",
+                subject=subject,
+                message=f"Metric '{stem}' is missing from 'tolerance'.",
+            )
+        )
+    else:
+        raw_tol = benchmark.tolerance.get(stem)
+        if not is_finite_number(raw_tol) or float(raw_tol) <= 0.0:
+            metric_passed = False
+            issues.append(f"Invalid tolerance threshold: {raw_tol!r}.")
+            findings.append(
+                Finding(
+                    code="CORRUPTED_TOLERANCE",
+                    category="failed",
+                    subject=subject,
+                    message=f"Tolerance for '{stem}' must be a finite positive number, got {raw_tol!r}.",
+                )
+            )
+        else:
+            tol_val = float(raw_tol)
+
+    if measured_err is not None and reported_err is not None:
+        diff = abs(reported_err - measured_err)
+        allowed = _REL_ERROR_EPSILON * max(1.0, abs(measured_err))
+        if diff > allowed:
+            metric_passed = False
+            issues.append(
+                f"Reported relative_error ({reported_err:.6g}) disagrees with measured "
+                f"'{error_key}' ({measured_err:.6g})."
+            )
+            findings.append(
+                Finding(
+                    code="REPORTED_ERROR_MISMATCH",
+                    category="failed",
+                    subject=subject,
+                    message=(
+                        f"Reported relative_error ({reported_err:.8g}) for '{stem}' contradicts "
+                        f"measured '{error_key}' ({measured_err:.8g})."
+                    ),
+                    details={
+                        "reported": reported_err,
+                        "measured_error": measured_err,
+                        "difference": diff,
+                    },
+                )
+            )
+
+    if tol_val is not None:
+        for label, value in ((f"measured '{error_key}'", measured_err), ("reported relative_error", reported_err)):
+            if value is not None and value > tol_val:
+                metric_passed = False
+                issues.append(
+                    f"{label} ({value * 100.0:.4f}%) exceeds tolerance ({tol_val * 100.0:.4f}%)."
+                )
+                findings.append(
+                    Finding(
+                        code="TOLERANCE_EXCEEDED",
+                        category="failed",
+                        subject=subject,
+                        message=(
+                            f"Metric '{stem}' failed tolerance check: {label} "
+                            f"{value * 100.0:.4f}% > tolerance {tol_val * 100.0:.4f}%."
+                        ),
+                        details={"error": value, "tolerance": tol_val},
+                    )
+                )
+
+    if metric_passed and measured_err is not None and reported_err is not None and tol_val is not None:
+        findings.append(
+            Finding(
+                code="DIRECT_ERROR_METRIC_VERIFIED",
+                category="passed",
+                subject=subject,
+                message=(
+                    f"Independently verified direct error metric '{stem}' [dimensionless]: "
+                    f"measured '{error_key}'={measured_err:.6g} agrees with reported "
+                    f"relative_error={reported_err:.6g} ({reported_err * 100.0:.4f}%) <= "
+                    f"tolerance {tol_val * 100.0:.4f}%."
+                ),
+            )
+        )
+
+    metric = MetricVerification(
+        benchmark=benchmark.name,
+        metric=stem,
+        measured=measured_err,
+        analytical=None,
+        reported_relative_error=reported_err,
+        recomputed_relative_error=measured_err,
+        tolerance=tol_val,
+        unit=unit,
+        unit_source=unit_source,
+        passed=metric_passed,
+        issues=issues,
+    )
+    return metric, findings, metric_passed
+
+
+def _verify_direct_error_metrics(
+    benchmark: NormalizedBenchmark,
+    findings: list[Finding],
+    metric_results: list[MetricVerification],
+) -> tuple[set[str], bool]:
+    """Verify every direct error metric; return the keys it consumed and whether all passed."""
+    pairs = _direct_error_metric_pairs(benchmark)
+    consumed = set(pairs) | set(pairs.values())
+    all_passed = True
+    for stem, error_key in sorted(pairs.items()):
+        metric, direct_findings, direct_passed = _verify_direct_error_metric(
+            benchmark, stem, error_key
+        )
+        findings.extend(direct_findings)
+        metric_results.append(metric)
+        if not direct_passed:
+            all_passed = False
+    return consumed, all_passed
+
+
 def verify_benchmark(
     benchmark: NormalizedBenchmark,
 ) -> tuple[BenchmarkVerification, list[Finding]]:
@@ -199,7 +451,15 @@ def verify_benchmark(
             )
         )
 
+    direct_error_keys, direct_ok = _verify_direct_error_metrics(
+        benchmark, findings, metric_results
+    )
+    if not direct_ok:
+        independent_ok = False
+
     for key in all_keys:
+        if key in direct_error_keys:
+            continue
         issues: list[str] = []
         raw_measured = benchmark.measured.get(key)
         raw_analytical = benchmark.analytical.get(key)
@@ -1159,6 +1419,52 @@ def _compute_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _manifest_entry_path(item: dict[str, Any]) -> tuple[Any, str | None]:
+    """Return the manifest path from 'path' or Phase 5.1 'relative_path'.
+
+    Returns (path_value, conflict_message). conflict_message is set when both keys are
+    present and name different files, so a contradictory manifest entry is never trusted.
+    """
+    has_path = "path" in item and item.get("path") is not None
+    has_relative = "relative_path" in item and item.get("relative_path") is not None
+    path_val = item.get("path")
+    rel_val = item.get("relative_path")
+    if has_path and has_relative:
+        if (
+            isinstance(path_val, str)
+            and isinstance(rel_val, str)
+            and path_val.strip()
+            and rel_val.strip()
+        ):
+            left = path_val.strip().replace("\\", "/")
+            right = rel_val.strip().replace("\\", "/")
+            left_norm = _normalize_rel_path(left) or left
+            right_norm = _normalize_rel_path(right) or right
+            if left_norm != right_norm:
+                return (
+                    path_val,
+                    (
+                        "CONTRADICTION: Artifact manifest entry declares conflicting paths: "
+                        f"path={path_val!r} vs relative_path={rel_val!r}."
+                    ),
+                )
+            return path_val, None
+        # One of the two declarations is unusable; do not silently prefer the other.
+        bad = path_val if not (isinstance(path_val, str) and path_val.strip()) else rel_val
+        return (
+            bad,
+            (
+                "Artifact manifest entry declares both 'path' and 'relative_path', but one is "
+                f"not a non-empty string path (path={path_val!r}, relative_path={rel_val!r})."
+            ),
+        )
+    if has_path:
+        return path_val, None
+    if has_relative:
+        return rel_val, None
+    return None, None
+
+
 def verify_artifacts(
     data: NormalizedEvidenceInput,
     *,
@@ -1174,8 +1480,28 @@ def verify_artifacts(
         for item in data.artifacts:
             bench = str(item.get("benchmark") or "unknown")
             role = str(item.get("role") or "artifact")
-            rel_path_raw = item.get("path")
+            rel_path_raw, path_conflict = _manifest_entry_path(item)
             sha_raw = item.get("sha256")
+
+            if path_conflict is not None:
+                entries.append(
+                    ArtifactAuditEntry(
+                        benchmark=bench,
+                        role=role,
+                        path=str(rel_path_raw),
+                        status=STATUS_FAIL,
+                        message=path_conflict,
+                    )
+                )
+                findings.append(
+                    Finding(
+                        code="CONTRADICTORY_ARTIFACT_PATH",
+                        category="failed",
+                        subject=f"artifacts.{bench}.{role}",
+                        message=path_conflict,
+                    )
+                )
+                continue
             size_raw = item.get("size_bytes")
 
             if not isinstance(rel_path_raw, str) or not rel_path_raw.strip():
@@ -1667,6 +1993,59 @@ def _audit_referenced_sources(
         for role, ref_path in refs:
             subject = f"{bench.name}.{role}"
             if is_ephemeral_path(ref_path):
+                # An absolute temp/CI path is still covered when it resolves to the very same
+                # on-disk file (or, for case_dir, directory) that a manifest entry verifies.
+                # A vanished ephemeral path, or one outside --artifacts-dir, is never covered
+                # by other artifacts, and basename similarity never counts as a match.
+                local_match = None
+                if base_dir is not None and _is_absolute_ref(ref_path):
+                    local_match = _manifest_match(
+                        ref_path,
+                        role=role,
+                        manifest=manifest,
+                        base_dir=base_dir,
+                        report_dir=report_dir,
+                    )
+                    if role == "case_dir" and not Path(ref_path).resolve().is_dir():
+                        local_match = None
+                if local_match is not None:
+                    if local_match.status == STATUS_PASS:
+                        findings.append(
+                            Finding(
+                                code="SOURCE_ARTIFACT_ACCOUNTED",
+                                category="passed",
+                                subject=subject,
+                                message=(
+                                    f"Source artifact '{role}' ('{ref_path}') resolves to the same "
+                                    f"local file as verified manifest artifact '{local_match.path}'."
+                                ),
+                            )
+                        )
+                    elif local_match.status == STATUS_FAIL:
+                        findings.append(
+                            Finding(
+                                code="SOURCE_ARTIFACT_INTEGRITY_FAILED",
+                                category="failed",
+                                subject=subject,
+                                message=(
+                                    f"Source artifact '{role}' ('{ref_path}') maps to manifest artifact "
+                                    f"'{local_match.path}', which failed integrity verification."
+                                ),
+                            )
+                        )
+                    else:
+                        findings.append(
+                            Finding(
+                                code="SOURCE_ARTIFACT_NOT_VERIFIED",
+                                category="missing",
+                                subject=subject,
+                                message=(
+                                    f"Source artifact '{role}' ('{ref_path}') maps to manifest artifact "
+                                    f"'{local_match.path}', which is missing or not verified on disk."
+                                ),
+                            )
+                        )
+                    continue
                 entries.append(
                     ArtifactAuditEntry(
                         benchmark=bench.name,
