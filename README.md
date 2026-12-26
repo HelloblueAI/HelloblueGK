@@ -32,7 +32,11 @@ points land within about 1%.
 
 A .NET 9 platform for rocket engine performance analysis, with a nozzle solver validated against
 published flight-engine data and a CI verification gate checking selected DO-178C Level A
-objectives within a narrowly declared verification boundary.
+objectives within a narrowly declared verification boundary. An optional Python sidecar
+([`Cad/`](Cad/README.md)) adds CAD geometry checks, meshing, and CalculiX FEA and OpenFOAM CFD
+runs validated against three closed-form analytical benchmarks, with SHA-256 evidence bundles
+published from CI. [GK Guardian](Guardian/README.md) (`Guardian/`) is a separate, read-only
+module that audits those benchmark reports without trusting their own pass/fail flags.
 
 > **Community Edition** (Apache 2.0) — reference platform for integration, research, and contribution.
 > **Not certified flight software.** [OPEN_SOURCE_SCOPE.md](OPEN_SOURCE_SCOPE.md) is authoritative for
@@ -66,6 +70,8 @@ cd WebAPI && dotnet run
 | **Run the interactive demo** | [Docs/Project/DEMO.md](Docs/Project/DEMO.md) |
 | **Deploy your own instance** | [Docs/Deployment/DEPLOY_TO_RENDER.md](Docs/Deployment/DEPLOY_TO_RENDER.md) |
 | **Reproduce CI locally** | [Docs/Technical/TESTING_LOCALLY.md](Docs/Technical/TESTING_LOCALLY.md) |
+| **Use the CAD and simulation sidecar** | [Docs/Technical/CAD_INTEGRATION.md](Docs/Technical/CAD_INTEGRATION.md) |
+| **Audit a benchmark report with Guardian** | [Guardian/README.md](Guardian/README.md) |
 
 ---
 
@@ -142,6 +148,95 @@ solution. Several generative and orchestration methods return constants after
 analysis of a physical system. Each case is named in
 [VERIFICATION_SCOPE.md](Docs/VERIFICATION_SCOPE.md).
 
+### CAD and simulation sidecar (Phases 1–5.1)
+
+[`Cad/`](Cad/README.md) is an optional, isolated Python 3.12+ sidecar. It does not replace the
+.NET solvers or the Web API, and it does not model the HB-NLP concept engine. Setup, commands,
+and limitations are in [CAD_INTEGRATION.md](Docs/Technical/CAD_INTEGRATION.md).
+
+| Phase | What the sidecar does |
+|-------|-----------------------|
+| 1 | CadQuery geometry: builds, exports, reimports, and validates a 50 mm calibration cube (STEP and STL) |
+| 2 | STL mesh validation — watertightness, manifold edges, consistent winding, signed volume, and bounding box — plus optional headless FreeCAD CLI conversion between STEP, STL, and FCStd |
+| 3 | Gmsh meshing to `.msh` or CalculiX `.inp`, and CalculiX (`ccx`) solver checks |
+| 4 | OpenFOAM (`blockMesh` + `icoFoam`) CFD smoke checks and headless ParaView (`pvpython`) dataset inspection |
+| 5 | Three closed-form analytical FEA/CFD benchmarks (below) |
+| 5.1 | Provenance, SHA-256 artifact manifests, and public Markdown reports for those benchmarks |
+
+The [`CAD Tests`](.github/workflows/cad-tests.yml) workflow runs on `ubuntu-24.04`, installs
+Gmsh, CalculiX, OpenFOAM, and ParaView from apt, and fails if any CAD test is skipped or none
+run. On [`main` at `6ba443d`](https://github.com/HelloblueAI/HelloblueGK/actions/runs/52013039906)
+it ran **115** CAD tests with 0 failures and 0 skipped.
+
+### Analytical benchmarks and reproducible evidence (Phases 5 and 5.1)
+
+Phase 5 compares CalculiX and OpenFOAM results with closed-form solutions. The figures below are
+from the `phase5-benchmark-evidence` artifact of
+[CAD Tests run 52013039906](https://github.com/HelloblueAI/HelloblueGK/actions/runs/52013039906)
+on `main` (`6ba443d`). All three benchmarks are simulated results, not physical measurements.
+
+| Benchmark | Solver and mesh | Check | Relative error | Tolerance |
+|-----------|-----------------|-------|---------------:|----------:|
+| Uniaxial tension bar | CalculiX `C3D8`, 99 nodes / 40 elements | Axial elongation | 0.000005% | <= 1.0% |
+| | | Lateral Poisson contraction | 0.00003% | <= 1.0% |
+| Slender cantilever beam under tip shear | CalculiX `C3D20R`, 321 nodes / 40 elements | Tip deflection: measured 1.51574 mm vs. Timoshenko analytical 1.52678 mm | 0.723% | <= 5.0% |
+| 2D planar Poiseuille channel flow | OpenFOAM `blockMesh` + `icoFoam`, 800 cells, Re = 10; dataset inspected with ParaView `OpenFOAMReader` | Centerline velocity | 0.498% | <= 5.0% |
+| | | Pressure gradient | 0.497% | <= 5.0% |
+| | | Velocity profile L2 error | 0.232% | <= 5.0% |
+
+Phase 5.1 records how each run was produced. `phase5-benchmarks --evidence-json ... --report-md ...`
+writes `phase5-evidence.json` (schema `1.0.0`) with the commit SHA and ref, CI run link, UTC
+timestamp, host environment, solver versions, the benchmark results, and a SHA-256 manifest of
+the generated `.inp`, `.dat`, and OpenFOAM case files. `phase5-report --verify-dir` re-checks
+those hashes against the files on disk. In `CAD Tests`, the Markdown report is appended to
+`$GITHUB_STEP_SUMMARY`, and the evidence directory is uploaded as the
+`phase5-benchmark-evidence` artifact with 30-day retention. That run's manifest lists 16
+artifacts.
+
+### GK Guardian (Phase 1)
+
+[GK Guardian](Guardian/README.md) is an independent, read-only, offline verification module. It
+uses only the Python standard library, imports nothing from `hellobluegk_cad`, uses no LLM, and
+accepts generic JSON reports, raw Phase 5 benchmark JSON, and Phase 5.1 evidence bundles, so it
+is not tied to one simulation provider.
+
+Guardian recomputes each relative error and pass/fail result itself instead of trusting the
+report's `ok: true`. It flags missing evidence, inconsistent values, missing units, and source
+artifacts that are unavailable (for example, paths left in a CI runner's temporary directory).
+It classifies a report as simulated or a physical measurement, and audits provenance: commit
+SHA, CI run URL, timestamp, execution environment, and SHA-256 artifact integrity. It writes
+JSON and Markdown reports split into what passed, what failed, what is missing, and what needs
+human review.
+
+The first demonstration runs Guardian on the raw Phase 5 cantilever beam JSON,
+[`Guardian/examples/cantilever_beam_phase5_ci.json`](Guardian/examples/cantilever_beam_phase5_ci.json).
+The [generated report](Guardian/examples/cantilever_beam_guardian_report.md) has verdict
+`INCOMPLETE_EVIDENCE`: the recomputed tip-deflection error (0.7231%) is within the 5% tolerance
+and agrees with `ok: true`, but the raw JSON carries no explicit evidence type, commit SHA, CI
+run URL, timestamp, host environment, or artifact hashes, and its `.inp` and `.dat` paths point
+to ephemeral CI directories. Guardian reports 4 checks passed, 0 failed, 8 missing, and 2 items
+for human review.
+
+The [`Guardian Tests`](.github/workflows/guardian-tests.yml) workflow runs the Guardian suite
+and fails on any skipped test; the suite has 27 tests. The same workflow reruns the cantilever
+demonstration and requires exit code 2 (`INCOMPLETE_EVIDENCE`) and a report identical to the
+checked-in example.
+
+### Validation boundaries
+
+| Verified today | Not verified |
+|----------------|--------------|
+| Nozzle specific impulse against published flight-engine data, inside a 3% band | Full-engine 3D turbulent or compressible CFD |
+| A narrow DO-178C objective gate over a declared set of files | Coupled structural-thermal engine simulations |
+| Per-directory line and branch coverage floors | Physical hardware, test-stand, or hot-fire measurements |
+| Three closed-form analytical FEA/CFD benchmarks in CI, with SHA-256 evidence bundles | Agreement of those benchmarks with any real engine component |
+| Deterministic, offline Guardian checks of reported numbers, units, provenance, and artifact hashes | Automated engineering, safety, or flight certification sign-off |
+
+Guardian checks that a report is internally consistent and traceable. It does not rerun solvers,
+judge boundary conditions, material models, or mesh convergence, or confirm remotely that a
+recorded commit or CI run exists. A passing benchmark or Guardian verdict still requires review
+by a qualified engineer.
+
 ---
 
 ## Engine reference models
@@ -176,6 +271,9 @@ claim.
 | **Web API** | ASP.NET Core 9, JWT auth, API versioning, rate limiting, Swagger, PostgreSQL | 61.4% line coverage |
 | **Multi-physics solvers** | Schematic CFD, structural, and thermal fields | They read an operating point and still are not a flow solution, a finite-element analysis, or a heat-transfer solution. Not a hardware-performance claim |
 | **Digital twin / generative design** | Interfaces and orchestration | Simulation scaffolding |
+| **CAD and simulation sidecar** | `Cad/`: CadQuery calibration geometry, STL mesh validation, optional FreeCAD CLI, Gmsh, CalculiX, OpenFOAM, ParaView | Installation and smoke checks in `CAD Tests`; three analytical benchmarks validated (see above) |
+| **Benchmark evidence** | Phase 5.1 provenance bundle, SHA-256 artifact manifest, CI Markdown report | Records how a run was produced; does not independently recompute results |
+| **GK Guardian** | `Guardian/`: read-only, offline evidence audit | Deterministic checks tested on correct, incomplete, corrupted, and contradictory reports; no engineering sign-off |
 
 ---
 
@@ -219,6 +317,10 @@ WebAPI (ASP.NET Core 9)      auth, versioning, rate limiting, Swagger
       └── Models/            shared domain types
 
 Tools/CertificationGate      DO-178C Level A gate, runs in CI
+
+Cad/                         optional Python sidecar: CadQuery, mesh validation, Gmsh,
+                             CalculiX FEA, OpenFOAM CFD, ParaView, Phase 5/5.1 benchmarks
+Guardian/                    independent read-only evidence verifier (Python stdlib, no LLM)
 ```
 
 Full description, including the optional geometry-integration boundary:
@@ -272,6 +374,17 @@ The 1,938 count is the unfiltered `Tests/HelloblueGK.Tests.csproj` run in
 1,938 passed, 0 failed. The integration and performance commands rerun subsets of that same
 project. `Integration` and `Performance` are the only category traits defined, so other
 `Category=` filters match nothing and pass while running zero tests.
+
+The Python sidecar and Guardian have their own workflows:
+
+```bash
+PYTHONPATH=Cad/src .venv/bin/python -m unittest discover -s Cad/tests -v   # 115 tests in CAD Tests on main 6ba443d
+PYTHONPATH=Guardian/src python3 -m unittest discover -s Guardian/tests -v  # 27 tests
+```
+
+The CAD suite needs the `cad` extra and, for the solver checks, the system tools installed by
+[`cad-tests.yml`](.github/workflows/cad-tests.yml); calibration cases skip when CadQuery is
+absent locally, but CI fails on any skip. Guardian needs only Python 3.12 or newer.
 
 Coverage and the certification gate run in the **Build and Test** job, which is a required check on
 `main` — the gate and the floors can fail a merge. To reproduce the full pipeline locally, see
@@ -358,6 +471,10 @@ gates. [CONTRIBUTING.md](CONTRIBUTING.md) describes the first-hour path and how 
 | [Docs/VERIFICATION_SCOPE.md](Docs/VERIFICATION_SCOPE.md) | Verified engineering versus simulation scaffolding |
 | [Docs/Technical/TECHNICAL_LIMITATIONS_AND_ROADMAP.md](Docs/Technical/TECHNICAL_LIMITATIONS_AND_ROADMAP.md) | Known limitations and development roadmap |
 | [Docs/Technical/VALIDATION_AND_BENCHMARKS.md](Docs/Technical/VALIDATION_AND_BENCHMARKS.md) | Validation results and benchmark data |
+| [Docs/Technical/CAD_INTEGRATION.md](Docs/Technical/CAD_INTEGRATION.md) | CAD sidecar setup, phases 1–5.1, benchmarks, and evidence bundles |
+| [Cad/README.md](Cad/README.md) | Scope of the optional CAD sidecar |
+| [Guardian/README.md](Guardian/README.md) | GK Guardian checks, CLI exit codes, and limitations |
+| [Guardian/examples/cantilever_beam_guardian_report.md](Guardian/examples/cantilever_beam_guardian_report.md) | Guardian report for the Phase 5 cantilever beam JSON |
 | [Docs/Design/AdvancedCFDSolver.md](Docs/Design/AdvancedCFDSolver.md) | Design description for a unit inside the certification boundary |
 | [Docs/README.md](Docs/README.md) | Index of all documentation |
 | [.github/CONFIGURATION.md](.github/CONFIGURATION.md) | CI workflows, templates, and what CI enforces on a PR |
