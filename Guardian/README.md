@@ -1,0 +1,70 @@
+# GK Guardian (Phase 1)
+
+**GK Guardian** is an independent, read-only, offline-capable verification and evidence auditing module for engineering simulation and measurement reports.
+
+Guardian does **not** run simulations, modify simulation engines, invent missing evidence, or blindly trust an upstream report's `ok: true` flag.
+
+## Reusable Components Inspected on `main`
+
+Before implementing Guardian Phase 1, we inspected `main` (`572866c`):
+
+- `Cad/src/hellobluegk_cad/phase5_evidence.py` defines the Phase 5.1 `schema_version: "1.0.0"` evidence bundle format (`git`, `ci`, `environment`, `benchmarks`, `artifacts` with SHA-256 digests, and `evidence_audit`) plus a public Markdown summary renderer.
+- `Cad/src/hellobluegk_cad/phase5.py` emits raw single-benchmark JSON records (such as `fea_cantilever_beam`) containing `measured`, `analytical`, `relative_error`, `tolerance`, `ok`, and `details`.
+- Because `phase5_evidence.py` lives inside the simulation package and self-reports upstream `ok` flags without independently recomputing errors or checking contradictions, **GK Guardian** is built as a strictly isolated, provider-neutral module under `Guardian/` with **zero imports from `hellobluegk_cad`** and **zero external runtime dependencies** (pure Python 3.12+ standard library).
+- Guardian's provider-neutral adapters (`gk_guardian.adapters`) accept generic JSON reports, raw single-benchmark outputs (like the real Phase 5 cantilever beam CI JSON), and Phase 5.1 multi-benchmark evidence bundles.
+
+## What Guardian Phase 1 Checks
+
+1. **Independent Error & Pass/Fail Verification:** Recomputes `|measured - analytical| / |analytical|`, verifies against `tolerance`, checks `details.violations`, validates internal mathematical decompositions when present (e.g., `euler_bernoulli_deflection_mm + shear_deflection_mm == analytical.tip_deflection_mm`), and flags any contradiction against `ok: true` or `ok: false`.
+2. **Missing Evidence, Inconsistent Values & Units:** Detects missing `measured` / `analytical` / `tolerance` fields, NaN/Inf/non-numeric corruption, missing or conflicting physical units, and corrupted mesh/runtime metadata.
+3. **Simulated vs. Physical Measurement Distinction:** Classifies reports as `simulated`, `physical_measurement`, `hybrid`, or `unknown`, flags missing explicit `evidence_type` declarations, catches contradictions (such as a solver report claiming to be a physical measurement), and reminds reviewers that simulated results are **not** physical hardware measurements.
+4. **Evidence Provenance & Artifact Integrity:** Audits 40-character git commit SHA, CI run URL, timezone-aware ISO-8601 timestamp, host execution environment, solver/version metadata, SHA-256 artifact manifests (with local byte-level verification and path-traversal protection when `--artifacts-dir` is supplied), and unavailable ephemeral runner paths (e.g. `/home/runner/work/_temp/...`).
+5. **Structured Human-Readable Reporting:** Produces JSON and Markdown reports with dedicated **What Passed**, **What Failed**, **What Is Missing**, **What Requires Human Review**, and **Documented Limitations** sections.
+
+## First Demonstration: Phase 5 Cantilever Beam JSON
+
+The checked-in demonstration fixture `Guardian/examples/cantilever_beam_phase5_ci.json` is the verbatim `fea_cantilever_beam` JSON emitted by `CAD Tests` on `main` (commit `e462b5a`, CI run [`#51993897695`](https://github.com/HelloblueAI/HelloblueGK/actions/runs/51993897695)).
+
+Run Guardian on the demo fixture:
+
+```bash
+PYTHONPATH=Guardian/src python3 -m gk_guardian verify \
+  Guardian/examples/cantilever_beam_phase5_ci.json
+```
+
+See the generated report in [`Guardian/examples/cantilever_beam_guardian_report.md`](examples/cantilever_beam_guardian_report.md):
+
+- **Guardian Verdict:** `INCOMPLETE_EVIDENCE` (CLI exit code `2`)
+- **Passed (4):** Independent error recomputation (`0.7231% <= 5.0000%` tolerance), Timoshenko `euler_bernoulli + shear` decomposition consistency, consistency with `ok: true`, and solver version (`calculix 2.21`).
+- **Failed (0):** No contradictions or corrupted values.
+- **Missing (8):** Explicit `evidence_type`, 40-char git `commit_sha`, `ci.run_url`, ISO-8601 UTC `timestamp`, host environment (`os`, `machine`, `python_version`), artifact SHA-256 manifest, and two unavailable ephemeral CI temp paths (`inp_path`, `dat_path`).
+- **Human Review (2):** Simulated result is not a physical hardware measurement; engineering domain sign-off required.
+
+## CLI Usage & Exit Codes
+
+```bash
+PYTHONPATH=Guardian/src python3 -m gk_guardian verify <report.json> \
+  [--artifacts-dir <dir>] \
+  [--format markdown|json] \
+  [--json-out <path>] \
+  [--md-out <path>]
+```
+
+| Exit Code | Verdict | Meaning |
+| --- | --- | --- |
+| `0` | `VERIFIED_REQUIRES_HUMAN_REVIEW` | All independent numerical, provenance, and artifact checks passed; human engineering review is still required. |
+| `2` | `INCOMPLETE_EVIDENCE` | Checked math passed with zero failures, but required provenance, units, or source artifacts are missing. |
+| `1` | `FAILED` | Corrupted input, math/tolerance failure, hash mismatch, or contradiction against claimed `ok`. |
+
+## Running Tests
+
+```bash
+PYTHONPATH=Guardian/src python3 -m unittest discover -s Guardian/tests -v
+```
+
+## Documented Limitations
+
+- **Read-only audit only:** Guardian does not re-run CalculiX, OpenFOAM, or any external solver, and does not validate physics modeling assumptions, boundary conditions, material models, or mesh convergence.
+- **Offline-only provenance checks:** Guardian validates the format and completeness of commit SHAs, CI URLs, and timestamps locally, but does not call GitHub or CI APIs to verify remote existence.
+- **Unit inference scope:** Unit checks use explicit `units` metadata or recognized metric-key suffixes; custom unitless keys are flagged as missing units for human review.
+- **No LLM and no automated sign-off:** Phase 1 uses deterministic pure-Python rules only. Guardian never approves hardware, flight, or safety-critical decisions; qualified human engineering review is always required.
