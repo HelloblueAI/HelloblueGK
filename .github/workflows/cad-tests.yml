@@ -95,3 +95,6 @@ jobs:
 
       - name: Run Phase 4 OpenFOAM and ParaView smoke check
         run: uv run --frozen --extra cad python -m hellobluegk_cad phase4-smoke --output "$RUNNER_TEMP/cad-phase4"
+
+      - name: Run Phase 5 simulation validation benchmarks
+        run: uv run --frozen --extra cad python -m hellobluegk_cad phase5-benchmarks --output "$RUNNER_TEMP/cad-phase5"

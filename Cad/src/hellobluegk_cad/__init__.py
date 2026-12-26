@@ -37,10 +37,26 @@ from .paraview_viz import (
 )
 from .phase3 import run_phase3_smoke
 from .phase4 import run_phase4_smoke, run_phase4_smoke_safe
+from .phase5 import (
+    BenchmarkResult,
+    analytical_cantilever_beam,
+    analytical_poiseuille_flow,
+    analytical_tension_bar,
+    run_cfd_benchmarks,
+    run_cfd_benchmarks_safe,
+    run_cfd_poiseuille_benchmark,
+    run_fea_benchmarks,
+    run_fea_benchmarks_safe,
+    run_fea_cantilever_benchmark,
+    run_fea_tension_benchmark,
+    run_phase5_benchmarks,
+    run_phase5_benchmarks_safe,
+)
 from .pipeline import run_calibration_cube
 from .units import convert_length, convert_volume
 
 __all__ = [
+    "BenchmarkResult",
     "CadError",
     "CalculixRunResult",
     "FreeCadConversionResult",
@@ -48,6 +64,9 @@ __all__ = [
     "MeshValidationResult",
     "OpenFoamRunResult",
     "ParaViewInspectResult",
+    "analytical_cantilever_beam",
+    "analytical_poiseuille_flow",
+    "analytical_tension_bar",
     "convert_length",
     "convert_volume",
     "convert_with_freecad",
@@ -72,7 +91,16 @@ __all__ = [
     "run_paraview_smoke_safe",
     "run_phase3_smoke",
     "run_phase4_smoke",
+    "run_cfd_benchmarks",
+    "run_cfd_benchmarks_safe",
+    "run_cfd_poiseuille_benchmark",
+    "run_fea_benchmarks",
+    "run_fea_benchmarks_safe",
+    "run_fea_cantilever_benchmark",
+    "run_fea_tension_benchmark",
     "run_phase4_smoke_safe",
+    "run_phase5_benchmarks",
+    "run_phase5_benchmarks_safe",
     "validate_stl_mesh",
     "validate_stl_mesh_safe",
 ]
