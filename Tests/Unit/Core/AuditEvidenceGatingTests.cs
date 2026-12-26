@@ -48,6 +48,7 @@ public class AuditEvidenceGatingTests
         report.Vulnerabilities.Should().OnlyContain(
             v => v.RemediationRequired && v.CVE == string.Empty,
             "an unmet control is a finding, not a CVE identifier");
+        report.OverallSecurity.Should().Be(0.0);
     }
 
     [Fact]
@@ -257,8 +258,8 @@ public class AuditEvidenceGatingTests
     /// <summary>
     /// A critical mission used to be unreachable: it required twelve certifications from a system
     /// that issues nine, and the quality and security gates demanded 0.99 from pass-path scores
-    /// that average below that. With those two ceilings removed, evidence that actually meets
-    /// every recorded threshold must be able to clear the mission-critical predicate.
+    /// that used to average below that. With those two ceilings removed, evidence that actually
+    /// meets every recorded threshold must be able to clear the mission-critical predicate.
     /// </summary>
     [Fact]
     public async Task MissionCriticalReadiness_CanBeClearedWhenEveryThresholdIsMet()

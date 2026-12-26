@@ -75,8 +75,8 @@ public class LaunchesControllerMissionSuccessTests
         using var document = JsonDocument.Parse(persisted.ResultsJson!);
         document.RootElement.GetProperty("engineEfficiency").GetDouble().Should().BeApproximately(0.97, 0.0001);
         document.RootElement.GetProperty("validationTrusted").GetBoolean().Should().BeFalse();
-        document.RootElement.GetProperty("validationSource").GetString().Should().NotStartWith(
-            LaunchesController.TrustedValidationSourcePrefix);
+        document.RootElement.GetProperty("validationSource").GetString()
+            .Should().Be(RealTimeValidationEngine.UnprovenValidationSource);
     }
 
     private static HelloblueGKDbContext CreateContext(string? databaseName = null)

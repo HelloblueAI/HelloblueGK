@@ -17,6 +17,13 @@ dotnet build Tests/HelloblueGK.Tests.csproj --configuration Release
 dotnet test Tests/HelloblueGK.Tests.csproj --configuration Release
 ```
 
+Optional CadQuery sidecar tests, after `uv sync --extra cad`:
+
+```bash
+PYTHONPATH=Cad/src .venv/bin/python -m unittest discover -s Cad/tests -v
+dotnet test Tests/HelloblueGK.Tests.csproj --filter "FullyQualifiedName~CadQueryCalibrationTests"
+```
+
 ### 4. Full CI/CD Simulation
 ```bash
 # Restore dependencies

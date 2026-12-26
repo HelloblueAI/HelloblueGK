@@ -28,6 +28,8 @@ public class RealTimeValidationEngineTests : IDisposable
         report.OverallAccuracy.Should().BeLessThan(95.0);
         // Confidence must stay fail-closed/unproven — no invented 0.85–0.95 trust evidence.
         report.ConfidenceLevel.Should().Be(RealTimeValidationEngine.UnprovenValidationConfidence);
+        // The report used to claim "Multiple Sources" / flight telemetry with no binding.
+        report.ValidationSource.Should().Be(RealTimeValidationEngine.UnprovenValidationSource);
     }
 
     [Fact]
@@ -38,6 +40,7 @@ public class RealTimeValidationEngineTests : IDisposable
         result.Should().NotBeNull();
         result.ConfidenceLevel.Should().Be(RealTimeValidationEngine.UnprovenValidationConfidence);
         result.ConfidenceLevel.Should().BeLessThan(0.85);
+        result.DataSource.Should().Be(RealTimeValidationEngine.UnprovenValidationSource);
     }
 
     [Fact]
@@ -55,6 +58,7 @@ public class RealTimeValidationEngineTests : IDisposable
         // It has ValidationType, DataSource, Accuracy, etc.
         result.Accuracy.Should().BeGreaterThanOrEqualTo(0).And.BeLessThanOrEqualTo(100);
         result.ValidationType.Should().NotBeNullOrEmpty();
+        result.DataSource.Should().Be(RealTimeValidationEngine.UnprovenValidationSource);
     }
 
     [Fact]
@@ -105,9 +109,9 @@ public class RealTimeValidationEngineTests : IDisposable
     }
 
     [Fact]
-    public async Task IsEngineValidatedAsync_ShouldReturnTrueForValidatedEngine()
+    public async Task IsEngineValidatedAsync_UnprovenRun_IsNotValidated()
     {
-        // Arrange
+        // Arrange. Running the placeholder collectors used to mark the engine validated.
         var engineModel = "ValidatedEngine";
         await _validationEngine.ValidateEngineAsync(engineModel);
 
@@ -115,7 +119,73 @@ public class RealTimeValidationEngineTests : IDisposable
         var isValidated = await _validationEngine.IsEngineValidatedAsync(engineModel);
 
         // Assert
-        isValidated.Should().BeTrue();
+        isValidated.Should().BeFalse();
+    }
+
+    [Fact]
+    public void IsMeasuredValidation_RequiresTrustedSourceAndAccuracyAboveTheSummaryGate()
+    {
+        RealTimeValidationEngine.IsMeasuredValidation(new ValidationResult
+        {
+            DataSource = $"{RealTimeValidationEngine.TrustedValidationSourcePrefix}Flight",
+            Accuracy = 95
+        }).Should().BeTrue();
+
+        RealTimeValidationEngine.IsMeasuredValidation(new ValidationResult
+        {
+            DataSource = $"{RealTimeValidationEngine.TrustedValidationSourcePrefix}Flight",
+            Accuracy = RealTimeValidationEngine.UnprovenValidationAccuracy
+        }).Should().BeFalse();
+
+        RealTimeValidationEngine.IsMeasuredValidation(new ValidationResult
+        {
+            DataSource = $"{RealTimeValidationEngine.TrustedValidationSourcePrefix}Flight",
+            Accuracy = 90
+        }).Should().BeFalse();
+
+        RealTimeValidationEngine.IsMeasuredValidation(new ValidationResult
+        {
+            DataSource = RealTimeValidationEngine.UnprovenValidationSource,
+            Accuracy = 99
+        }).Should().BeFalse();
+
+        RealTimeValidationEngine.IsMeasuredValidation(new ValidationResult
+        {
+            DataSource = "Real-Time Flight Telemetry",
+            Accuracy = 99
+        }).Should().BeFalse();
+
+        RealTimeValidationEngine.IsMeasuredValidation(new ValidationResult
+        {
+            DataSource = $"{RealTimeValidationEngine.TrustedValidationSourcePrefix}Flight",
+            Accuracy = double.NaN
+        }).Should().BeFalse();
+    }
+
+    [Fact]
+    public void SelectValidationSource_PublishesOnlyAUnanimousTrustedLabel()
+    {
+        var trusted = $"{RealTimeValidationEngine.TrustedValidationSourcePrefix}Flight";
+        RealTimeValidationEngine.SelectValidationSource(new[]
+        {
+            new ValidationResult { DataSource = trusted, Accuracy = 95 },
+            new ValidationResult { DataSource = trusted, Accuracy = 96 }
+        }).Should().Be(trusted);
+
+        RealTimeValidationEngine.SelectValidationSource(new[]
+        {
+            new ValidationResult { DataSource = "Real-Time Flight Telemetry", Accuracy = 50 },
+            new ValidationResult { DataSource = "Industry Database", Accuracy = 50 }
+        }).Should().Be(RealTimeValidationEngine.UnprovenValidationSource);
+
+        RealTimeValidationEngine.SelectValidationSource(new[]
+        {
+            new ValidationResult { DataSource = trusted, Accuracy = 95 },
+            new ValidationResult { DataSource = RealTimeValidationEngine.UnprovenValidationSource, Accuracy = 50 }
+        }).Should().Be(RealTimeValidationEngine.UnprovenValidationSource);
+
+        RealTimeValidationEngine.SelectValidationSource(Array.Empty<ValidationResult>())
+            .Should().Be(RealTimeValidationEngine.UnprovenValidationSource);
     }
 
     [Fact]

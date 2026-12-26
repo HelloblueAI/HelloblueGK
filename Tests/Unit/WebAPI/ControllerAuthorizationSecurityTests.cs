@@ -779,7 +779,7 @@ public class ControllerAuthorizationSecurityTests
             launch.Engine.SpecificImpulse * 9.81 * Math.Log(2.0));
         document.RootElement.TryGetProperty("validationAccuracy", out _).Should().BeFalse();
         document.RootElement.TryGetProperty("validationSource", out var validationSource).Should().BeTrue();
-        validationSource.GetString().Should().NotBeNullOrWhiteSpace();
+        validationSource.GetString().Should().Be(RealTimeValidationEngine.UnprovenValidationSource);
     }
 
     [Fact]
@@ -886,7 +886,8 @@ public class ControllerAuthorizationSecurityTests
         using var document = JsonDocument.Parse(persisted.ResultsJson!);
         document.RootElement.TryGetProperty("validationAccuracy", out _).Should().BeFalse();
         document.RootElement.GetProperty("validationTrusted").GetBoolean().Should().BeFalse();
-        document.RootElement.TryGetProperty("validationSource", out _).Should().BeTrue();
+        document.RootElement.GetProperty("validationSource").GetString()
+            .Should().Be(RealTimeValidationEngine.UnprovenValidationSource);
     }
 
     [Fact]

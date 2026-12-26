@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using System.Linq;
 
 namespace HB_NLP_Research_Lab.Core
 {
@@ -114,7 +113,6 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "AS9100",
                     Name = "Aerospace Quality Management System",
                     Status = "Evidence accepted",
-                    Effectiveness = 0.99,
                     LastUpdated = DateTime.UtcNow
                 });
             }
@@ -145,7 +143,6 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "ISO 9001",
                     Name = "Quality Management System",
                     Status = "Evidence accepted",
-                    Effectiveness = 0.98,
                     LastUpdated = DateTime.UtcNow
                 });
             }
@@ -176,7 +173,6 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Six Sigma",
                     Name = "Six Sigma Process Excellence",
                     Status = "Evidence accepted",
-                    Effectiveness = 0.99,
                     LastUpdated = DateTime.UtcNow
                 });
 
@@ -216,7 +212,6 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Mission Critical",
                     Name = "Mission-Critical Quality Assurance",
                     Status = "Evidence accepted",
-                    Effectiveness = 0.999,
                     LastUpdated = DateTime.UtcNow
                 });
 
@@ -256,7 +251,6 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Software",
                     Name = "Software Quality Assurance",
                     Status = "Evidence accepted",
-                    Effectiveness = 0.97,
                     LastUpdated = DateTime.UtcNow
                 });
 
@@ -296,7 +290,6 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Hardware",
                     Name = "Hardware Quality Assurance",
                     Status = "Evidence accepted",
-                    Effectiveness = 0.98,
                     LastUpdated = DateTime.UtcNow
                 });
             }
@@ -327,7 +320,6 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Process",
                     Name = "Process Quality Assurance",
                     Status = "Evidence accepted",
-                    Effectiveness = 0.96,
                     LastUpdated = DateTime.UtcNow
                 });
             }
@@ -358,7 +350,6 @@ namespace HB_NLP_Research_Lab.Core
                     Type = "Supplier",
                     Name = "Supplier Quality Assurance",
                     Status = "Evidence accepted",
-                    Effectiveness = 0.95,
                     LastUpdated = DateTime.UtcNow
                 });
             }
@@ -377,28 +368,12 @@ namespace HB_NLP_Research_Lab.Core
 
         private double CalculateOverallQualityScore(QualityAuditReport report)
         {
-            if (report.Controls.Count == 0) return 0.0;
+            // A boolean checklist pass is not a measured effectiveness. Score the
+            // fraction of assessed objectives that the supplied evidence met.
+            var assessed = report.Controls.Count + report.Defects.Count;
+            if (assessed == 0) return 0.0;
 
-            var totalEffectiveness = report.Controls.Sum(c => c.Effectiveness);
-            var averageEffectiveness = totalEffectiveness / report.Controls.Count;
-
-            // Penalize for defects
-            var defectPenalty = report.Defects.Sum(d => GetDefectPenalty(d.Severity));
-            var finalScore = Math.Max(0.0, averageEffectiveness - defectPenalty);
-
-            return Math.Min(1.0, finalScore);
-        }
-
-        private double GetDefectPenalty(DefectSeverity severity)
-        {
-            return severity switch
-            {
-                DefectSeverity.Low => 0.01,
-                DefectSeverity.Medium => 0.05,
-                DefectSeverity.High => 0.10,
-                DefectSeverity.Critical => 0.20,
-                _ => 0.0
-            };
+            return (double)report.Controls.Count / assessed;
         }
     }
 

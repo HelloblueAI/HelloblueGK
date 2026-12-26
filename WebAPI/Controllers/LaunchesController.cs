@@ -549,8 +549,9 @@ namespace HB_NLP_Research_Lab.WebAPI.Controllers
                 // Mission success uses persisted engine efficiency — not client LaunchParameters
                 // overrides — so efficiency:0.95 cannot forge a pass for a weak engine.
                 // Scenario overrides still drive the simulated design/physics above.
-                // Simulated ValidationReport.OverallAccuracy (RNG 85–100% / "Multiple Sources")
-                // is not flight evidence and must not satisfy the accuracy gate.
+                // Simulated ValidationReport.OverallAccuracy is the unproven sentinel (50).
+                // Its source is "Unproven" unless every contributor shares one Trusted: label.
+                // That report is not flight evidence and must not satisfy the accuracy gate.
                 var validationReport = analysisResult.ValidationReport;
                 var hasTrustedValidation = HasTrustedValidationEvidence(validationReport);
                 var validationAccuracy = validationReport?.OverallAccuracy ?? 0;
@@ -799,9 +800,9 @@ namespace HB_NLP_Research_Lab.WebAPI.Controllers
         }
 
         /// <summary>
-        /// Simulated collectors always synthesize flight/test-stand/industry rows and brand
-        /// them "Real-Time Flight Telemetry" / "Multiple Sources". Those names are not a
-        /// signed binding. Only an explicit Trusted: prefix counts as mission evidence.
+        /// Only an explicit Trusted: prefix counts as mission evidence. An unproven
+        /// validation report uses the source "Unproven". Collector names are not a
+        /// signed binding.
         /// </summary>
         public const string TrustedValidationSourcePrefix = "Trusted:";
 
