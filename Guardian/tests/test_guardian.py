@@ -22,6 +22,7 @@ from gk_guardian import (
     verify_report_data,
     verify_report_file,
 )
+from gk_guardian.checks import is_ephemeral_path
 from gk_guardian.report import UnsafeOutputPathError, write_report_output
 from gk_guardian.__main__ import main as cli_main
 
@@ -895,3 +896,418 @@ class TestGuardianPhase11OverwriteProtection(unittest.TestCase):
             write_report_output(out, "ok\n", input_path=report_file)
             self.assertEqual(out.read_text(encoding="utf-8"), "ok\n")
             self.assertEqual(self._snapshot(report_file), before)
+
+
+def _use_relative_path_keys(bundle: dict[str, object]) -> dict[str, object]:
+    """Rewrite manifest entries to the Phase 5.1 'relative_path' key."""
+    for item in bundle["artifacts"]:  # type: ignore[union-attr]
+        item["relative_path"] = item.pop("path")
+    return bundle
+
+
+def _make_phase51_bundle(tmp_dir: Path) -> dict[str, object]:
+    """Build a full Phase 5.1 multi-benchmark bundle using the real emitted keys."""
+    files = {
+        "fea_tension_bar/tension_bar.inp": b"*HEADING\nTension Bar\n",
+        "fea_tension_bar/tension_bar.dat": b"tension displacements\n",
+        "fea_cantilever_beam/cantilever_beam.inp": b"*HEADING\nCantilever Beam\n",
+        "fea_cantilever_beam/cantilever_beam.dat": b"cantilever displacements\n",
+        "cfd_poiseuille/case.foam": b"",
+        "cfd_poiseuille/0/U": b"initial U\n",
+        "cfd_poiseuille/1/U": b"final U\n",
+        "cfd_poiseuille/system/controlDict": b"controlDict\n",
+    }
+    roles = {
+        "fea_tension_bar/tension_bar.inp": ("uniaxial_tension_bar", "solver_input"),
+        "fea_tension_bar/tension_bar.dat": ("uniaxial_tension_bar", "solver_output"),
+        "fea_cantilever_beam/cantilever_beam.inp": ("cantilever_beam", "solver_input"),
+        "fea_cantilever_beam/cantilever_beam.dat": ("cantilever_beam", "solver_output"),
+        "cfd_poiseuille/case.foam": ("planar_poiseuille_flow", "paraview_case_marker"),
+        "cfd_poiseuille/0/U": ("planar_poiseuille_flow", "initial_velocity_field"),
+        "cfd_poiseuille/1/U": ("planar_poiseuille_flow", "final_velocity_field"),
+        "cfd_poiseuille/system/controlDict": ("planar_poiseuille_flow", "solver_control"),
+    }
+    artifacts = []
+    for rel, data in files.items():
+        target = tmp_dir / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        bench, role = roles[rel]
+        artifacts.append(
+            {
+                "benchmark": bench,
+                "role": role,
+                "relative_path": rel,
+                "size_bytes": len(data),
+                "sha256": _sha256_bytes(data),
+            }
+        )
+    root = str(tmp_dir.resolve())
+    return {
+        "schema_version": "1.0.0",
+        "ok": True,
+        "code": "PHASE5_BENCHMARKS_PASSED",
+        "generated_at_utc": VALID_TIMESTAMP,
+        "git": {"commit_sha": VALID_SHA, "ref": "refs/heads/main", "dirty": False},
+        "ci": {"is_ci": True, "run_id": "51993897695", "run_url": VALID_CI_URL},
+        "environment": {
+            "os": "Linux",
+            "os_release": "6.8.0",
+            "machine": "x86_64",
+            "python_version": "3.12.8",
+            "solvers": {
+                "calculix": {"ok": True, "version": "2.23"},
+                "openfoam": {"ok": True, "version": "1912"},
+            },
+        },
+        "benchmarks": {
+            "uniaxial_tension_bar": {
+                "benchmark": "fea_uniaxial_tension_bar",
+                "solver": "calculix",
+                "ok": True,
+                "measured": {
+                    "axial_elongation_mm": 0.04761905,
+                    "lateral_contraction_y_mm": -0.001428571,
+                    "lateral_contraction_z_mm": -0.001428571,
+                },
+                "analytical": {
+                    "axial_elongation_mm": 0.047619047619047616,
+                    "lateral_contraction_y_mm": -0.0014285714285714284,
+                    "lateral_contraction_z_mm": -0.0014285714285714284,
+                },
+                "relative_error": {
+                    "axial_elongation_mm": 5.000000011939898e-08,
+                    "lateral_contraction_y_mm": 2.999999998420933e-07,
+                    "lateral_contraction_z_mm": 2.999999998420933e-07,
+                },
+                "tolerance": {
+                    "axial_elongation_mm": 0.01,
+                    "lateral_contraction_y_mm": 0.01,
+                    "lateral_contraction_z_mm": 0.01,
+                },
+                "details": {
+                    "solver_version": "2.23",
+                    "node_count": 99,
+                    "element_count": 40,
+                    "runtime_seconds": 0.1531,
+                    "inp_path": f"{root}/fea_tension_bar/tension_bar.inp",
+                    "dat_path": f"{root}/fea_tension_bar/tension_bar.dat",
+                    "violations": [],
+                },
+            },
+            "cantilever_beam": {
+                "benchmark": "fea_cantilever_beam",
+                "solver": "calculix",
+                "ok": True,
+                "measured": {"tip_deflection_mm": 1.5157402857142857},
+                "analytical": {"tip_deflection_mm": 1.5267809523809523},
+                "relative_error": {"tip_deflection_mm": 0.007231336394031659},
+                "tolerance": {"tip_deflection_mm": 0.05},
+                "details": {
+                    "solver_version": "2.23",
+                    "node_count": 321,
+                    "element_count": 40,
+                    "euler_bernoulli_deflection_mm": 1.5238095238095237,
+                    "shear_deflection_mm": 0.0029714285714285715,
+                    "runtime_seconds": 0.1735,
+                    "inp_path": f"{root}/fea_cantilever_beam/cantilever_beam.inp",
+                    "dat_path": f"{root}/fea_cantilever_beam/cantilever_beam.dat",
+                    "violations": [],
+                },
+            },
+            "planar_poiseuille_flow": {
+                "benchmark": "cfd_planar_poiseuille_flow",
+                "solver": "openfoam",
+                "ok": True,
+                "measured": {
+                    "centerline_velocity_m_s": 0.74626862,
+                    "pressure_gradient_m_s2": 14.925431240000004,
+                    "velocity_profile_l2_error": 0.002318642695477653,
+                },
+                "analytical": {
+                    "centerline_velocity_m_s": 0.75,
+                    "pressure_gradient_m_s2": 15.0,
+                },
+                "relative_error": {
+                    "centerline_velocity_m_s": 0.0049751733333332675,
+                    "pressure_gradient_m_s2": 0.00497125066666643,
+                    "velocity_profile_l2": 0.002318642695477653,
+                },
+                "tolerance": {
+                    "centerline_velocity_m_s": 0.05,
+                    "pressure_gradient_m_s2": 0.05,
+                    "velocity_profile_l2": 0.05,
+                },
+                "details": {
+                    "solver_version": "1912",
+                    "cell_count": 800,
+                    "final_time": "1",
+                    "runtime_seconds": 2.64,
+                    "case_dir": f"{root}/cfd_poiseuille",
+                    "foam_file": f"{root}/cfd_poiseuille/case.foam",
+                    "violations": [],
+                },
+            },
+        },
+        "artifacts": artifacts,
+    }
+
+
+class TestGuardianPhase51RelativePathArtifacts(unittest.TestCase):
+    """Phase 5.1 manifests use 'relative_path' instead of 'path'."""
+
+    def test_relative_path_manifest_verifies_and_covers_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _use_relative_path_keys(_with_source_refs(_make_complete_bundle(tmp_path)))
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_VERIFIED)
+        codes = {f.code for f in report.failed}
+        self.assertNotIn("CORRUPTED_ARTIFACT_ENTRY", codes)
+        self.assertEqual(
+            sum(1 for f in report.passed if f.code == "ARTIFACT_SHA256_VERIFIED"), 2
+        )
+        self.assertEqual(
+            sum(1 for f in report.passed if f.code == "SOURCE_ARTIFACT_ACCOUNTED"), 2
+        )
+
+    def test_relative_path_tampered_hash_still_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _use_relative_path_keys(_with_source_refs(_make_complete_bundle(tmp_path)))
+            dat_file = tmp_path / "fea_cantilever_beam/cantilever_beam.dat"
+            dat_file.write_bytes(b"Y" * len(dat_file.read_bytes()))
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_FAILED)
+        self.assertIn("ARTIFACT_SHA256_MISMATCH", {f.code for f in report.failed})
+
+    def test_conflicting_path_and_relative_path_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _with_source_refs(_make_complete_bundle(tmp_path))
+            bundle["artifacts"][1]["relative_path"] = "fea_cantilever_beam/cantilever_beam.inp"  # type: ignore[index]
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_FAILED)
+        self.assertIn("CONTRADICTORY_ARTIFACT_PATH", {f.code for f in report.failed})
+
+    def test_agreeing_path_and_relative_path_verifies(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _with_source_refs(_make_complete_bundle(tmp_path))
+            for item in bundle["artifacts"]:  # type: ignore[union-attr]
+                item["relative_path"] = "./" + item["path"]
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_VERIFIED)
+
+    def test_relative_path_missing_referenced_source_still_caught(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _use_relative_path_keys(_with_source_refs(_make_complete_bundle(tmp_path)))
+            bundle["artifacts"] = bundle["artifacts"][:1]  # type: ignore[index]
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        unaccounted = [f for f in report.missing if f.code == "UNACCOUNTED_SOURCE_ARTIFACT"]
+        self.assertEqual([f.subject for f in unaccounted], ["cantilever_beam.dat_path"])
+
+    def test_relative_path_similar_basename_does_not_cover_other_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _use_relative_path_keys(_with_source_refs(_make_complete_bundle(tmp_path)))
+            bench = bundle["benchmarks"]["cantilever_beam"]  # type: ignore[index]
+            bench["details"]["dat_path"] = "other_case/cantilever_beam.dat"
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertNotEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertIn("UNACCOUNTED_SOURCE_ARTIFACT", {f.code for f in report.missing})
+
+    def test_relative_path_traversal_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _use_relative_path_keys(_make_complete_bundle(tmp_path))
+            bundle["artifacts"][0]["relative_path"] = "../outside.inp"  # type: ignore[index]
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_FAILED)
+        self.assertIn("UNSAFE_ARTIFACT_PATH", {f.code for f in report.failed})
+
+    def test_absolute_temp_source_matching_same_local_file_is_accounted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _use_relative_path_keys(_make_complete_bundle(tmp_path))
+            bench = bundle["benchmarks"]["cantilever_beam"]  # type: ignore[index]
+            bench["details"]["inp_path"] = str(tmp_path / "fea_cantilever_beam/cantilever_beam.inp")
+            bench["details"]["dat_path"] = str(tmp_path / "fea_cantilever_beam/cantilever_beam.dat")
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertTrue(
+            is_ephemeral_path(str(tmp_path.resolve())),
+            "test requires the temp dir to be under an ephemeral path marker",
+        )
+        self.assertEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertEqual(
+            sum(1 for f in report.passed if f.code == "SOURCE_ARTIFACT_ACCOUNTED"), 2
+        )
+
+    def test_absolute_temp_source_outside_artifacts_dir_stays_ephemeral(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            tmp_path = Path(tmp)
+            other_path = Path(other)
+            bundle = _use_relative_path_keys(_make_complete_bundle(tmp_path))
+            elsewhere = other_path / "fea_cantilever_beam"
+            elsewhere.mkdir()
+            (elsewhere / "cantilever_beam.dat").write_bytes(
+                b"displacements (vx,vy,vz) for set NALL\n"
+            )
+            bench = bundle["benchmarks"]["cantilever_beam"]  # type: ignore[index]
+            bench["details"]["dat_path"] = str(elsewhere / "cantilever_beam.dat")
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertNotEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertIn("EPHEMERAL_SOURCE_ARTIFACT", {f.code for f in report.missing})
+
+
+class TestGuardianDirectErrorMetrics(unittest.TestCase):
+    """Direct dimensionless error metrics such as velocity_profile_l2."""
+
+    def _bundle(self, tmp_path: Path) -> dict[str, object]:
+        bundle = _make_phase51_bundle(tmp_path)
+        bundle["evidence_type"] = "simulated"
+        return bundle
+
+    def _poiseuille(self, bundle: dict[str, object]) -> dict[str, object]:
+        return bundle["benchmarks"]["planar_poiseuille_flow"]  # type: ignore[index]
+
+    def test_valid_direct_l2_error_metric_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            report = verify_report_data(self._bundle(tmp_path), artifacts_dir=tmp_path)
+        self.assertIn("DIRECT_ERROR_METRIC_VERIFIED", {f.code for f in report.passed})
+        l2 = [
+            m
+            for b in report.benchmarks
+            for m in b.metrics
+            if m.metric == "velocity_profile_l2"
+        ]
+        self.assertEqual(len(l2), 1)
+        self.assertTrue(l2[0].passed)
+        self.assertEqual(l2[0].unit, "dimensionless")
+        subjects = {f.subject for f in report.missing}
+        self.assertNotIn("planar_poiseuille_flow.velocity_profile_l2", subjects)
+        self.assertNotIn("planar_poiseuille_flow.velocity_profile_l2_error", subjects)
+
+    def test_direct_l2_tolerance_exceeded_fails_even_if_ok_true(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = self._bundle(tmp_path)
+            flow = self._poiseuille(bundle)
+            flow["measured"]["velocity_profile_l2_error"] = 0.2  # type: ignore[index]
+            flow["relative_error"]["velocity_profile_l2"] = 0.2  # type: ignore[index]
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_FAILED)
+        codes = {f.code for f in report.failed}
+        self.assertIn("TOLERANCE_EXCEEDED", codes)
+        self.assertIn("CONTRADICTORY_OK_TRUE", codes)
+
+    def test_direct_l2_measured_reported_mismatch_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = self._bundle(tmp_path)
+            flow = self._poiseuille(bundle)
+            flow["relative_error"]["velocity_profile_l2"] = 0.02  # type: ignore[index]
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_FAILED)
+        self.assertIn("REPORTED_ERROR_MISMATCH", {f.code for f in report.failed})
+
+    def test_direct_l2_negative_error_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = self._bundle(tmp_path)
+            flow = self._poiseuille(bundle)
+            flow["measured"]["velocity_profile_l2_error"] = -0.002  # type: ignore[index]
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_FAILED)
+        self.assertIn("CORRUPTED_MEASURED_VALUE", {f.code for f in report.failed})
+
+    def test_direct_l2_nan_error_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = self._bundle(tmp_path)
+            flow = self._poiseuille(bundle)
+            flow["measured"]["velocity_profile_l2_error"] = float("nan")  # type: ignore[index]
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_FAILED)
+        self.assertIn("CORRUPTED_MEASURED_VALUE", {f.code for f in report.failed})
+
+    def test_direct_l2_missing_tolerance_is_incomplete(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = self._bundle(tmp_path)
+            flow = self._poiseuille(bundle)
+            del flow["tolerance"]["velocity_profile_l2"]  # type: ignore[index]
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertNotEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertIn("MISSING_TOLERANCE", {f.code for f in report.missing})
+
+    def test_unitless_physical_quantity_still_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = self._bundle(tmp_path)
+            flow = self._poiseuille(bundle)
+            flow["measured"]["wall_shear"] = 1.0  # type: ignore[index]
+            flow["analytical"]["wall_shear"] = 1.0  # type: ignore[index]
+            flow["relative_error"]["wall_shear"] = 0.0  # type: ignore[index]
+            flow["tolerance"]["wall_shear"] = 0.05  # type: ignore[index]
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        self.assertIn(
+            "planar_poiseuille_flow.wall_shear",
+            {f.subject for f in report.missing if f.code == "MISSING_UNIT"},
+        )
+
+
+class TestGuardianPhase51FullBundle(unittest.TestCase):
+    """Full Phase 5.1 bundle: tension bar + cantilever beam + planar Poiseuille flow."""
+
+    def test_full_bundle_with_declared_evidence_type_verifies(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _make_phase51_bundle(tmp_path)
+            bundle["evidence_type"] = "simulated"
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.failed, [])
+        self.assertEqual(report.missing, [])
+        self.assertEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertEqual(
+            sum(1 for f in report.passed if f.code == "ARTIFACT_SHA256_VERIFIED"), 8
+        )
+
+    def test_full_bundle_without_evidence_type_is_incomplete_not_failed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _make_phase51_bundle(tmp_path)
+            bundle["ci"]["run_url"] = None  # type: ignore[index]
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        self.assertEqual(report.failed, [])
+        self.assertEqual(
+            {f.code for f in report.missing},
+            {"MISSING_EVIDENCE_TYPE", "MISSING_CI_RUN_URL"},
+        )
+        self.assertIsNone(report.evidence_classification.declared_type)
+
+    def test_full_bundle_missing_source_file_blocks_verified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _make_phase51_bundle(tmp_path)
+            bundle["evidence_type"] = "simulated"
+            bundle["artifacts"] = [  # type: ignore[index]
+                item
+                for item in bundle["artifacts"]  # type: ignore[union-attr]
+                if item["relative_path"] != "fea_cantilever_beam/cantilever_beam.dat"
+            ]
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertNotEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertIn(
+            "cantilever_beam.dat_path",
+            {
+                f.subject
+                for f in report.missing
+                if f.code in ("UNACCOUNTED_SOURCE_ARTIFACT", "EPHEMERAL_SOURCE_ARTIFACT")
+            },
+        )
