@@ -1311,3 +1311,411 @@ class TestGuardianPhase51FullBundle(unittest.TestCase):
                 if f.code in ("UNACCOUNTED_SOURCE_ARTIFACT", "EPHEMERAL_SOURCE_ARTIFACT")
             },
         )
+
+
+class TestGuardianRequiredEvidencePolicy(unittest.TestCase):
+    """Explicit, configurable, provider-neutral required-evidence policy checks."""
+
+    def test_policy_detects_omitted_required_artifact_role_when_both_manifest_and_reference_omitted(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _make_complete_bundle(tmp_path)
+            # Omit BOTH the solver_output manifest entry AND any benchmark details reference to it.
+            bundle["artifacts"] = [  # type: ignore[index]
+                item
+                for item in bundle["artifacts"]  # type: ignore[union-attr]
+                if item["role"] != "solver_output"
+            ]
+            policy = {
+                "policy_version": "1.0.0",
+                "name": "two-artifact-role-policy",
+                "required_artifact_roles": ["solver_input", "solver_output"],
+            }
+            report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=policy)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        missing_codes = {f.code for f in report.missing}
+        self.assertIn("MISSING_REQUIRED_ARTIFACT_ROLE", missing_codes)
+        self.assertIn(
+            "policy.artifact_role.solver_output",
+            {f.subject for f in report.missing if f.code == "MISSING_REQUIRED_ARTIFACT_ROLE"},
+        )
+
+    def test_policy_detects_omitted_required_artifact_path_when_both_manifest_and_reference_omitted(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _make_complete_bundle(tmp_path)
+            # Omit BOTH the manifest entry and any reference to cantilever_beam.dat.
+            bundle["artifacts"] = [  # type: ignore[index]
+                item
+                for item in bundle["artifacts"]  # type: ignore[union-attr]
+                if item["path"] != "fea_cantilever_beam/cantilever_beam.dat"
+            ]
+            policy = {
+                "required_artifact_paths": [
+                    "fea_cantilever_beam/cantilever_beam.inp",
+                    "fea_cantilever_beam/cantilever_beam.dat",
+                ],
+            }
+            report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=policy)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        self.assertIn(
+            "policy.artifact_path.fea_cantilever_beam/cantilever_beam.dat",
+            {f.subject for f in report.missing if f.code == "MISSING_REQUIRED_ARTIFACT_PATH"},
+        )
+
+    def test_policy_detects_omitted_required_benchmark(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _make_complete_bundle(tmp_path)
+            policy = {
+                "required_benchmarks": ["cantilever_beam", "omitted_benchmark"],
+            }
+            report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=policy)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        self.assertIn(
+            "policy.benchmark.omitted_benchmark",
+            {f.subject for f in report.missing if f.code == "MISSING_REQUIRED_BENCHMARK"},
+        )
+
+    def test_policy_complete_report_verifies_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _make_complete_bundle(tmp_path)
+            policy = {
+                "policy_version": "1.0.0",
+                "name": "complete-evidence-policy",
+                "required_evidence_types": ["simulated"],
+                "required_provenance_fields": [
+                    "commit_sha",
+                    "ci_run_url",
+                    "timestamp",
+                    "host_environment",
+                    "solver_version",
+                ],
+                "required_benchmarks": ["cantilever_beam"],
+                "required_artifact_roles": {
+                    "cantilever_beam": ["solver_input", "solver_output"],
+                },
+                "required_artifact_paths": [
+                    "fea_cantilever_beam/cantilever_beam.inp",
+                    "fea_cantilever_beam/cantilever_beam.dat",
+                ],
+                "require_complete_directory_coverage": True,
+            }
+            report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=policy)
+        self.assertEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertEqual(report.failed, [])
+        self.assertEqual(report.missing, [])
+        self.assertNotIn("NO_REQUIRED_EVIDENCE_POLICY", {f.code for f in report.human_review})
+
+    def test_policy_unknown_top_level_requirement_key_remains_unverified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _make_complete_bundle(tmp_path)
+            policy = {
+                "required_benchmarks": ["cantilever_beam"],
+                "required_wind_tunnel_calibration": True,
+            }
+            report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=policy)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        self.assertIn("UNVERIFIED_POLICY_REQUIREMENT", {f.code for f in report.missing})
+        self.assertIn(
+            "HUMAN_REVIEW_UNVERIFIED_POLICY_REQUIREMENT",
+            {f.code for f in report.human_review},
+        )
+
+    def test_policy_unknown_custom_requirements_list_remains_unverified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _make_complete_bundle(tmp_path)
+            policy = {
+                "requirements": [
+                    {"kind": "external_lab_attestation", "authority": "ISO-17025"},
+                ],
+            }
+            report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=policy)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        self.assertIn("UNVERIFIED_POLICY_REQUIREMENT", {f.code for f in report.missing})
+
+    def test_policy_unknown_provenance_and_evidence_type_remain_unverified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _make_complete_bundle(tmp_path)
+            policy = {
+                "required_evidence_types": ["simulated", "flight_qualified"],
+                "required_provenance_fields": ["commit_sha", "calibration_certificate_id"],
+            }
+            report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=policy)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        unverified = [f for f in report.missing if f.code == "UNVERIFIED_POLICY_REQUIREMENT"]
+        self.assertEqual(len(unverified), 2)
+
+    def test_policy_evidence_type_mismatch_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _make_complete_bundle(tmp_path)
+            policy = {"required_evidence_types": ["physical_measurement"]}
+            report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=policy)
+        self.assertEqual(report.verdict, VERDICT_FAILED)
+        self.assertIn("POLICY_EVIDENCE_TYPE_MISMATCH", {f.code for f in report.failed})
+
+    def test_corrupted_or_missing_policy_file_fails_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _make_complete_bundle(tmp_path)
+            report_file = tmp_path / "report.json"
+            report_file.write_text(json.dumps(bundle), encoding="utf-8")
+
+            bad_policy = tmp_path / "bad_policy.json"
+            bad_policy.write_text("{not valid json", encoding="utf-8")
+            bad_report = verify_report_file(
+                report_file,
+                artifacts_dir=tmp_path,
+                policy_path=bad_policy,
+            )
+            missing_report = verify_report_file(
+                report_file,
+                artifacts_dir=tmp_path,
+                policy_path=tmp_path / "does_not_exist.json",
+            )
+        self.assertEqual(bad_report.verdict, VERDICT_FAILED)
+        self.assertIn("INVALID_POLICY", {f.code for f in bad_report.failed})
+        self.assertEqual(missing_report.verdict, VERDICT_FAILED)
+        self.assertIn("INVALID_POLICY", {f.code for f in missing_report.failed})
+
+    def test_no_policy_emits_human_review_note(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _make_complete_bundle(tmp_path)
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertIn("NO_REQUIRED_EVIDENCE_POLICY", {f.code for f in report.human_review})
+
+    def test_cli_policy_flag_end_to_end_and_overwrite_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            artifacts_dir = tmp_path / "artifacts"
+            artifacts_dir.mkdir()
+            bundle = _make_complete_bundle(artifacts_dir)
+            report_file = tmp_path / "report.json"
+            report_file.write_text(json.dumps(bundle), encoding="utf-8")
+            policy_file = tmp_path / "policy.json"
+            policy_bytes = json.dumps(
+                {
+                    "required_benchmarks": ["cantilever_beam"],
+                    "required_artifact_roles": ["solver_input", "solver_output"],
+                }
+            ).encode("utf-8")
+            policy_file.write_bytes(policy_bytes)
+            out_json = tmp_path / "out" / "guardian.json"
+
+            old_stdout = sys.stdout
+            old_stderr = sys.stderr
+            try:
+                sys.stdout = io.StringIO()
+                sys.stderr = io.StringIO()
+                rc_ok = cli_main(
+                    [
+                        "verify",
+                        str(report_file),
+                        "--artifacts-dir",
+                        str(artifacts_dir),
+                        "--policy",
+                        str(policy_file),
+                        "--format",
+                        "json",
+                        "--json-out",
+                        str(out_json),
+                    ]
+                )
+                sys.stdout = io.StringIO()
+                err_buf = io.StringIO()
+                sys.stderr = err_buf
+                rc_overwrite = cli_main(
+                    [
+                        "verify",
+                        str(report_file),
+                        "--artifacts-dir",
+                        str(artifacts_dir),
+                        "--policy",
+                        str(policy_file),
+                        "--json-out",
+                        str(policy_file),
+                    ]
+                )
+            finally:
+                sys.stdout = old_stdout
+                sys.stderr = old_stderr
+
+            self.assertEqual(rc_ok, 0)
+            self.assertTrue(out_json.is_file())
+            self.assertEqual(rc_overwrite, 1)
+            self.assertIn("policy file", err_buf.getvalue())
+            self.assertEqual(policy_file.read_bytes(), policy_bytes)
+
+    def test_guardian_core_policy_module_has_no_hardcoded_provider_requirements(self) -> None:
+        policy_src = (GUARDIAN_ROOT / "src" / "gk_guardian" / "policy.py").read_text(
+            encoding="utf-8"
+        ).lower()
+        for provider_token in ("calculix", "openfoam", "paraview", "gmsh", "hellobluegk"):
+            self.assertNotIn(provider_token, policy_src)
+
+
+class TestGuardianWholeDirectoryCompleteness(unittest.TestCase):
+    """A single verified file inside a directory must never establish whole-directory completeness."""
+
+    def _make_dir_bundle(
+        self,
+        tmp_path: Path,
+        *,
+        verified_files: dict[str, bytes],
+        unlisted_files: dict[str, bytes] | None = None,
+        dir_ref_key: str = "case_dir",
+        dir_ref_value: str = "case_data",
+    ) -> dict[str, object]:
+        bundle = _make_complete_bundle(tmp_path)
+        artifacts = list(bundle["artifacts"])  # type: ignore[arg-type]
+        for rel, content in verified_files.items():
+            target = tmp_path / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+            artifacts.append(
+                {
+                    "benchmark": "cantilever_beam",
+                    "role": "case_file",
+                    "path": rel,
+                    "sha256": _sha256_bytes(content),
+                }
+            )
+        for rel, content in (unlisted_files or {}).items():
+            target = tmp_path / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        bundle["artifacts"] = artifacts
+        bench = bundle["benchmarks"]["cantilever_beam"]  # type: ignore[index]
+        bench["details"][dir_ref_key] = dir_ref_value
+        return bundle
+
+    def test_single_verified_file_in_directory_does_not_establish_completeness(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = self._make_dir_bundle(
+                tmp_path,
+                verified_files={"case_data/verified.txt": b"verified content\n"},
+                unlisted_files={"case_data/unlisted.txt": b"extra unhashed file\n"},
+            )
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        incomplete = [f for f in report.missing if f.code == "INCOMPLETE_DIRECTORY_COVERAGE"]
+        self.assertEqual(len(incomplete), 1)
+        self.assertIn("case_data/unlisted.txt", incomplete[0].message)
+        self.assertNotIn(
+            "cantilever_beam.case_dir",
+            {f.subject for f in report.passed if f.code == "SOURCE_ARTIFACT_ACCOUNTED"},
+        )
+
+    def test_nested_unlisted_file_in_phase51_case_dir_blocks_verified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = _make_phase51_bundle(tmp_path)
+            bundle["evidence_type"] = "simulated"
+            # Add one unlisted nested file inside cfd_poiseuille/
+            extra = tmp_path / "cfd_poiseuille" / "1" / "p"
+            extra.write_bytes(b"unlisted pressure field\n")
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        incomplete = [f for f in report.missing if f.code == "INCOMPLETE_DIRECTORY_COVERAGE"]
+        self.assertEqual(len(incomplete), 1)
+        self.assertIn("cfd_poiseuille/1/p", incomplete[0].message)
+
+    def test_directory_with_all_files_verified_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = self._make_dir_bundle(
+                tmp_path,
+                verified_files={
+                    "case_data/a.txt": b"file a\n",
+                    "case_data/sub/b.txt": b"file b\n",
+                },
+            )
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertIn(
+            "cantilever_beam.case_dir",
+            {f.subject for f in report.passed if f.code == "SOURCE_ARTIFACT_ACCOUNTED"},
+        )
+
+    def test_empty_referenced_directory_blocks_verified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / "empty_case").mkdir()
+            bundle = self._make_dir_bundle(
+                tmp_path,
+                verified_files={},
+                dir_ref_value="empty_case",
+            )
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        self.assertIn("EMPTY_SOURCE_DIRECTORY", {f.code for f in report.missing})
+
+    def test_referenced_directory_without_artifacts_dir_blocks_verified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = self._make_dir_bundle(
+                tmp_path,
+                verified_files={"case_data/a.txt": b"file a\n"},
+            )
+            report = verify_report_data(bundle, artifacts_dir=None)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        self.assertIn("UNVERIFIED_DIRECTORY_CONTENTS", {f.code for f in report.missing})
+
+    def test_referenced_directory_with_tampered_file_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = self._make_dir_bundle(
+                tmp_path,
+                verified_files={
+                    "case_data/a.txt": b"file a\n",
+                    "case_data/b.txt": b"file b\n",
+                },
+            )
+            (tmp_path / "case_data" / "b.txt").write_bytes(b"TAMPERED\n")
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_FAILED)
+        failed_codes = {f.code for f in report.failed}
+        self.assertIn("ARTIFACT_SHA256_MISMATCH", failed_codes)
+        self.assertIn("SOURCE_ARTIFACT_INTEGRITY_FAILED", failed_codes)
+
+    def test_referenced_directory_with_escaping_symlink_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            outside_file = tmp_path / "secret.txt"
+            outside_file.write_bytes(b"outside\n")
+            artifacts_dir = tmp_path / "artifacts"
+            artifacts_dir.mkdir()
+            bundle = self._make_dir_bundle(
+                artifacts_dir,
+                verified_files={"case_data/a.txt": b"file a\n"},
+            )
+            (artifacts_dir / "case_data" / "escape.txt").symlink_to(outside_file)
+            report = verify_report_data(bundle, artifacts_dir=artifacts_dir)
+        self.assertEqual(report.verdict, VERDICT_FAILED)
+        self.assertIn("UNSAFE_SOURCE_ARTIFACT_PATH", {f.code for f in report.failed})
+
+    def test_directory_in_source_artifacts_list_enforces_completeness(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = self._make_dir_bundle(
+                tmp_path,
+                verified_files={"case_data/a.txt": b"file a\n"},
+                unlisted_files={"case_data/extra.txt": b"extra\n"},
+                dir_ref_key="source_artifacts",
+                dir_ref_value=["case_data"],  # type: ignore[arg-type]
+            )
+            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        self.assertIn("INCOMPLETE_DIRECTORY_COVERAGE", {f.code for f in report.missing})

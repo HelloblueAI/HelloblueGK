@@ -38,13 +38,14 @@ See the generated report in [`Guardian/examples/cantilever_beam_guardian_report.
 - **Passed (4):** Independent error recomputation (`0.7231% <= 5.0000%` tolerance), Timoshenko `euler_bernoulli + shear` decomposition consistency, consistency with `ok: true`, and solver version (`calculix 2.21`).
 - **Failed (0):** No contradictions or corrupted values.
 - **Missing (8):** Explicit `evidence_type`, 40-char git `commit_sha`, `ci.run_url`, ISO-8601 UTC `timestamp`, host environment (`os`, `machine`, `python_version`), artifact SHA-256 manifest, and two unavailable ephemeral CI temp paths (`inp_path`, `dat_path`).
-- **Human Review (2):** Simulated result is not a physical hardware measurement; engineering domain sign-off required.
+- **Human Review (3):** Simulated result is not a physical hardware measurement; no explicit required-evidence policy supplied; engineering domain sign-off required.
 
 ## CLI Usage & Exit Codes
 
 ```bash
 PYTHONPATH=Guardian/src python3 -m gk_guardian verify <report.json> \
   [--artifacts-dir <dir>] \
+  [--policy <policy.json>] \
   [--format markdown|json] \
   [--json-out <path>] \
   [--md-out <path>]
@@ -60,7 +61,9 @@ PYTHONPATH=Guardian/src python3 -m gk_guardian verify <report.json> \
 
 - **Malformed entries are reported:** Non-object or empty entries inside a `benchmarks` object or list, a `benchmarks` value that is neither an object nor a list, and malformed `artifacts` containers or entries produce `FAILED` findings (`MALFORMED_BENCHMARK_ENTRY`, `MALFORMED_BENCHMARKS_CONTAINER`, `MALFORMED_ARTIFACT_ENTRY`, `MALFORMED_ARTIFACTS_CONTAINER`) instead of being silently skipped.
 - **Referenced source files are always cross-checked:** When an artifact manifest is present, every source referenced by each benchmark (`details.inp_path`, `dat_path`, `foam_file`, `case_dir`, `mesh_path`, `result_path`, `source_artifacts`) must map to a manifest entry for the same file. Matching uses normalized paths or identical resolved files, never basename similarity. A referenced source that is unaccounted for, ephemeral, missing, or unverified yields `INCOMPLETE_EVIDENCE`; a tampered or traversal reference yields `FAILED`. Other valid artifacts cannot hide it.
-- **Outputs never overwrite inputs or evidence:** `--json-out` and `--md-out` are refused (exit code `1`, nothing written) when they resolve to the input report (including through symlinks or relative paths), to a referenced source/evidence file, to any path inside `--artifacts-dir`, or to the same path as each other. Both outputs are checked before either is written.
+- **Outputs never overwrite inputs or evidence:** `--json-out` and `--md-out` are refused (exit code `1`, nothing written) when they resolve to the input report (including through symlinks or relative paths), to the `--policy` file, to a referenced source/evidence file, to any path inside `--artifacts-dir`, or to the same path as each other. Both outputs are checked before either is written.
+- **Explicit, configurable required-evidence policy (`--policy`):** Provider-neutral JSON policies can declare `required_evidence_types`, `required_provenance_fields`, `required_benchmarks`, `required_artifact_roles`, `required_artifact_paths`, and `require_complete_directory_coverage`. When required evidence and its reference are both omitted from a report, Guardian detects the omission (`MISSING_REQUIRED_*`). Unrecognized policy keys, custom `requirements` entries, unknown provenance fields, or unknown evidence types are never silently ignored or marked passed (`UNVERIFIED_POLICY_REQUIREMENT`, blocking `VERIFIED_REQUIRES_HUMAN_REVIEW`). When no policy is supplied, Guardian emits a `NO_REQUIRED_EVIDENCE_POLICY` human-review notice.
+- **Strict whole-directory completeness:** A single verified file inside a referenced directory never establishes that the entire directory is complete. When `--artifacts-dir` is supplied, Guardian walks the referenced directory and requires it to be non-empty, free of escaping symlinks, and 100% covered by SHA-256 verified manifest entries (`INCOMPLETE_DIRECTORY_COVERAGE`, `EMPTY_SOURCE_DIRECTORY`). Without `--artifacts-dir`, directory completeness remains unverified (`UNVERIFIED_DIRECTORY_CONTENTS`).
 
 ## Running Tests
 

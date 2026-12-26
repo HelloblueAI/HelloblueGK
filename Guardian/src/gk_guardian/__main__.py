@@ -50,6 +50,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional local directory containing artifacts referenced in the manifest for SHA-256 verification.",
     )
     verify_parser.add_argument(
+        "--policy",
+        default=None,
+        help="Optional path to a provider-neutral required-evidence policy JSON file (read-only).",
+    )
+    verify_parser.add_argument(
         "--format",
         choices=("markdown", "json"),
         default="markdown",
@@ -76,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
         report = verify_report_file(
             args.report_json,
             artifacts_dir=args.artifacts_dir,
+            policy_path=args.policy,
         )
         json_text = render_json_report(report)
         md_text = render_markdown_report(report)
@@ -86,6 +92,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.json_out,
                     input_path=args.report_json,
                     artifacts_dir=args.artifacts_dir,
+                    policy_path=args.policy,
                     other_output_path=args.md_out,
                     label="--json-out",
                 )
@@ -94,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.md_out,
                     input_path=args.report_json,
                     artifacts_dir=args.artifacts_dir,
+                    policy_path=args.policy,
                     other_output_path=args.json_out,
                     label="--md-out",
                 )
@@ -103,6 +111,7 @@ def main(argv: list[str] | None = None) -> int:
                     json_text,
                     input_path=args.report_json,
                     artifacts_dir=args.artifacts_dir,
+                    policy_path=args.policy,
                     other_output_path=args.md_out,
                     label="--json-out",
                 )
@@ -112,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
                     md_text,
                     input_path=args.report_json,
                     artifacts_dir=args.artifacts_dir,
+                    policy_path=args.policy,
                     other_output_path=args.json_out,
                     label="--md-out",
                 )
