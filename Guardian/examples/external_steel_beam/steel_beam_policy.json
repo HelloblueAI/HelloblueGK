@@ -17,6 +17,13 @@
   "required_benchmarks": [
     "simply_supported_steel_beam"
   ],
+  "required_metrics": {
+    "simply_supported_steel_beam": [
+      "midspan_deflection_mm",
+      "max_bending_stress_mpa",
+      "support_reaction_kn"
+    ]
+  },
   "required_artifact_roles": [
     "results_table",
     "input_specification"

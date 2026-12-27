@@ -158,9 +158,49 @@ A policy is a JSON object supplied by the auditor:
 | `required_provenance_fields` | Required fields from `git.commit_sha`, `ci.run_url`, `generated_at_utc`, `environment.host`, and `environment.solver`. |
 | `optional_provenance_fields` | Provenance fields that the auditor explicitly declares unnecessary, for example `ci.run_url` for an offline run. Only absence is waived; supplied but invalid values still fail. A field cannot be both required and optional. |
 | `required_benchmarks` | Benchmark names that must be present. |
+| `required_metrics` | Optional mapping from benchmark names to non-empty lists of metric names that must have measured values in that benchmark. |
 | `required_artifact_roles` | List of roles, or a mapping from benchmark names to roles. |
 | `required_artifact_paths` | Relative artifact paths that must be verified. |
 | `require_complete_directory_coverage` | Defaults to `true`. |
+
+### Required metrics per benchmark
+
+The reviewing team declares which metrics each benchmark must contain:
+
+```json
+{
+  "required_metrics": {
+    "simply_supported_steel_beam": [
+      "midspan_deflection_mm",
+      "max_bending_stress_mpa",
+      "support_reaction_kn"
+    ]
+  }
+}
+```
+
+This applies to both CSV and JSON reports. Each declared benchmark must be
+present, even if it is not also listed in `required_benchmarks`. Metric names
+are matched exactly and case-sensitively against the keys of that benchmark's
+`measured` object (the CSV `metric` column). A zero value counts as present;
+a null value, or a metric that appears only in reference fields such as
+`analytical`, does not. Additional metrics are allowed.
+
+A missing metric produces `MISSING_REQUIRED_METRIC`; a missing benchmark
+produces `MISSING_REQUIRED_BENCHMARK`. Either makes `evidence_completeness`
+`INCOMPLETE` and the overall verdict `INCOMPLETE_EVIDENCE` (exit code `2`),
+unless another failure takes precedence. Updating the SHA-256 hash after
+removing a metric does not restore completeness.
+
+The field must be an object with non-empty benchmark names, and each value must
+be a non-empty list of non-empty metric-name strings. Surrounding whitespace in
+policy names is ignored. Malformed declarations, including duplicate JSON keys for this field or its
+benchmarks in a policy file, produce `INVALID_POLICY`,
+making the overall verdict `FAILED` and completeness `UNVERIFIED`.
+A policy containing only `required_metrics` is an active policy. Omitting the
+field preserves the behavior of existing policies; an empty object `{}`
+declares no metric requirements. If no concrete requirements are declared,
+completeness remains `UNVERIFIED`.
 
 By default, Guardian requires all five provenance fields. Only an explicit
 auditor policy can make a provenance field optional.
@@ -226,8 +266,8 @@ PYTHONPATH=Guardian/src python3 -m gk_guardian verify "$D/steel_beam_results.csv
    hashes after the exported files are final. Do not record values you do not
    have.
 3. **Define your own policy.** The reviewing team, rather than the exporting
-   tool, decides which benchmarks, provenance fields, and artifact roles are
-   required. Keep the policy under version control.
+   tool, decides which benchmarks, metrics per benchmark, provenance fields, and
+   artifact roles are required. Keep the policy under version control.
 4. **Run Guardian offline.** Copy the `Guardian/src` directory to the audit
    machine or CI runner. Python 3.12+ is sufficient.
 5. **Gate and review.** Block the pipeline on failed or incomplete audits, store
