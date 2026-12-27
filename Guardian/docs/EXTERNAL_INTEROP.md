@@ -165,7 +165,7 @@ A policy is a JSON object supplied by the auditor:
 | `required_artifact_roles` | List of roles, or a mapping from benchmark names to roles. |
 | `required_artifact_paths` | Relative artifact paths that must be verified. |
 | `require_complete_directory_coverage` | Defaults to `true`. Applies to directories referenced by the report. |
-| `require_full_artifacts_scan` | Defaults to `false`. When `true`, scans the entire `--artifacts-dir`, including hidden files, even if the report omits `case_dir`. Requires `--artifacts-dir` and cannot be combined with `require_complete_directory_coverage: false`. |
+| `require_full_artifacts_scan` | Defaults to `false`. When `true`, scans the entire `--artifacts-dir`, including hidden files, even if the report omits `case_dir`. Requires `--artifacts-dir` and cannot be combined with `require_complete_directory_coverage: false` (`INVALID_POLICY`, `FAILED`, completeness `UNVERIFIED`). The enabled flag makes the policy active. Completeness is `COMPLETE` only if all files are listed and SHA-256 verified and all other requirements pass. Unlisted files, symbolic links, unreadable directories, or a missing artifacts directory make completeness `INCOMPLETE` and the verdict `INCOMPLETE_EVIDENCE`, unless another check fails. |
 
 ### Required metrics per benchmark
 
@@ -210,8 +210,10 @@ auditor policy can make a provenance field optional.
 
 ### Auditor-controlled acceptance criteria
 
-The auditor supplies the policy independently of the submitted report. Add
-`acceptance_criteria` to define authoritative limits for each benchmark and metric:
+The auditor supplies the policy independently of the submitted report.
+`VERIFIED_REQUIRES_HUMAN_REVIEW` requires `acceptance_criteria` from this policy for
+every submitted metric, for both JSON and CSV reports. Define the authoritative
+limits for each benchmark and metric as follows:
 
 ```json
 {
@@ -237,18 +239,22 @@ be finite positive numbers. Unknown fields, empty criteria, and units that
 contradict the metric name make the policy invalid (`INVALID_POLICY`, overall
 verdict `FAILED`, completeness `UNVERIFIED`).
 
-When a policy declares `acceptance_criteria`, every submitted metric must have a
-criterion, and every criterion must match a submitted metric. There is no fallback
+Every submitted metric must have a criterion, and every criterion must match a
+submitted metric. There is no fallback
 to exporter tolerances for an uncovered metric. The report may omit its own
 tolerance in JSON when the auditor supplies a criterion. If the report declares a
 relative tolerance looser than the auditor's, Guardian reports
 `CONTRADICTORY_TOLERANCE` and still evaluates the metric using the auditor's limits.
 A unit that differs from `expected_unit` produces `UNIT_CONFLICT`.
 
-For compatibility, a report with no policy, or a policy that omits
-`acceptance_criteria`, still uses the exporter's tolerances. The report records
-`acceptance_criteria_source` as `exporter` in that case and as `auditor` when the
-policy defines criteria. Exporter-supplied relative tolerances must be below
+With no policy, an empty policy, or a policy that omits a metric's criterion,
+Guardian reports `MISSING_AUDITOR_ACCEPTANCE_CRITERIA` for that metric. The verdict
+is `INCOMPLETE_EVIDENCE` (exit code `2`), unless another check produces `FAILED`.
+Completeness is `UNVERIFIED` with no policy or an empty policy, and `INCOMPLETE`
+when an active policy omits criteria. The affected metric is not marked as passed.
+Exporter tolerances are still used for diagnostic numerical comparisons in these
+cases. The report records `acceptance_criteria_source` as `exporter` when no auditor
+criteria were supplied and as `auditor` when the policy defines criteria. Exporter-supplied relative tolerances must be below
 **1.0 (100%)**; for example, 5% is written as `0.05`. Values of 1.0 or greater fail
 unless the auditor explicitly defines a relative tolerance at least that large.
 This applies to direct error metrics as well.
@@ -274,6 +280,17 @@ SI and engineering units. Only registered spellings and explicit aliases are
 accepted: `N.m` and `N·m` are equivalent to `N*m`, while `mN` and `MN`, `MPa` and
 `mpa`, and `mm` and `Mm` are distinct. Placeholders such as `TBD`, `N/A`, and `units`
 are rejected. Guardian does not convert values between different units.
+
+Metric-name suffixes preserve case. `_nm` means nanometers (`nm`) only; `_Nm` and
+`_N_m` mean Newton-meters (`N*m`) only. Likewise, `_mN` and `_MN`, `_mW` and `_MW`,
+and other prefixed units are distinguished by case. The longest recognized compound
+suffix is used. Ambiguous or incorrectly cased suffixes, including `_NM`, `_nM`,
+`_mn`, `_Mn`, `_Ms`, `_Mm`, `_Km`, `_mw`, and `_mj`, are not inferred and produce
+`UNIT_CONFLICT`; rename the metric to use an unambiguous suffix.
+
+The established lowercase metric-name conventions `_pa`, `_kpa`, `_mpa`, `_gpa`,
+`_kn`, `_kw`, and `_hz` remain explicit conventions for `Pa`, `kPa`, `MPa`, `GPa`,
+`kN`, `kW`, and `Hz`. They do not make declared unit labels case-insensitive.
 
 JSON benchmarks may also declare `measured_units`, `analytical_units`, and
 `reference_units` (or the singular forms `measured_unit`, `analytical_unit`, and
@@ -312,9 +329,9 @@ completeness `INCOMPLETE`.
 
 For compatibility, the overall verdict and exit codes retain their existing
 rules: exit `0` for `VERIFIED_REQUIRES_HUMAN_REVIEW`, `1` for `FAILED`, and
-`2` for `INCOMPLETE_EVIDENCE`. A legacy report without a policy can still exit
-`0`, but its completeness axis is `UNVERIFIED`. Use the gating check below if
-your process requires completeness.
+`2` for `INCOMPLETE_EVIDENCE`. A report without a policy exits `2` when no other
+check fails, and its completeness axis is `UNVERIFIED`. Numerical consistency is
+still reported separately as a diagnostic assessment.
 
 ## Demonstration: simply supported steel beam
 

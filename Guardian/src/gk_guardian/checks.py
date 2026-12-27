@@ -379,6 +379,56 @@ def _verified_message(
     )
 
 
+def _missing_auditor_criterion(
+    benchmark: NormalizedBenchmark,
+    metric: MetricVerification,
+) -> Finding:
+    return Finding(
+        code="MISSING_AUDITOR_ACCEPTANCE_CRITERIA",
+        category="missing",
+        subject=f"{benchmark.name}.{metric.metric}",
+        message=(
+            f"Metric '{benchmark.name}.{metric.metric}' has no independent auditor-controlled "
+            "acceptance criterion. Supply 'acceptance_criteria' for this metric in an "
+            "auditor policy; exporter tolerances cannot produce a verified verdict."
+        ),
+        details={"numerical_check_passed": metric.passed},
+    )
+
+
+def _criterion_problem(
+    benchmark: NormalizedBenchmark,
+    metric: MetricVerification,
+    policy: Any,
+    criteria: dict[str, AcceptanceCriterion],
+    structural: list[Finding],
+) -> tuple[Finding | None, str]:
+    source = metric.acceptance_source
+    if policy is not None and policy.parse_errors:
+        return Finding(
+            code="ACCEPTANCE_POLICY_INVALID",
+            category="failed",
+            subject=f"{benchmark.name}.{metric.metric}",
+            message=(
+                f"Metric '{metric.metric}' cannot be verified because the supplied "
+                "auditor policy is invalid."
+            ),
+        ), "invalid_policy"
+    if metric.metric not in criteria:
+        return _missing_auditor_criterion(benchmark, metric), "missing"
+    if structural:
+        return Finding(
+            code="INVALID_BENCHMARK_ACCEPTANCE_DATA",
+            category="failed",
+            subject=f"{benchmark.name}.{metric.metric}",
+            message=(
+                f"Metric '{metric.metric}' cannot be verified because the benchmark "
+                "contains malformed or untrusted unit or acceptance declarations."
+            ),
+        ), source
+    return None, source
+
+
 def _enforce_benchmark_criteria(
     benchmark: NormalizedBenchmark,
     policy: Any,
@@ -390,45 +440,9 @@ def _enforce_benchmark_criteria(
     """Prevent metric success when auditor criteria are missing, invalid, or malformed."""
     structural = benchmark_structure_findings(benchmark)
     findings.extend(structural)
-    invalid_policy = policy is not None and bool(policy.parse_errors)
-    controlled = policy is not None and bool(policy.acceptance_criteria)
 
     for index, metric in enumerate(metrics):
-        problem: Finding | None = None
-        source = metric.acceptance_source
-        if invalid_policy:
-            source = "invalid_policy"
-            problem = Finding(
-                code="ACCEPTANCE_POLICY_INVALID",
-                category="failed",
-                subject=f"{benchmark.name}.{metric.metric}",
-                message=(
-                    f"Metric '{metric.metric}' cannot be verified because the supplied "
-                    "auditor policy is invalid."
-                ),
-            )
-        elif controlled and metric.metric not in criteria:
-            source = "missing"
-            problem = Finding(
-                code="MISSING_ACCEPTANCE_CRITERIA",
-                category="failed",
-                subject=f"{benchmark.name}.{metric.metric}",
-                message=(
-                    f"The auditor policy declares acceptance criteria but none for "
-                    f"metric '{benchmark.name}.{metric.metric}'; exporter tolerances "
-                    "cannot fill this gap."
-                ),
-            )
-        elif structural:
-            problem = Finding(
-                code="INVALID_BENCHMARK_ACCEPTANCE_DATA",
-                category="failed",
-                subject=f"{benchmark.name}.{metric.metric}",
-                message=(
-                    f"Metric '{metric.metric}' cannot be verified because the benchmark "
-                    "contains malformed or untrusted unit or acceptance declarations."
-                ),
-            )
+        problem, source = _criterion_problem(benchmark, metric, policy, criteria, structural)
         if problem is not None:
             findings.append(problem)
             metrics[index] = replace(
@@ -437,7 +451,10 @@ def _enforce_benchmark_criteria(
                 issues=[*metric.issues, problem.message],
                 acceptance_source=source,
             )
-            independent_ok = False
+            # Missing auditor criteria leave the exporter's numerical claim check intact;
+            # the missing finding itself prevents a verified overall verdict.
+            if problem.category != "missing":
+                independent_ok = False
 
     failed_subjects = {
         f"{m.benchmark}.{m.metric}" for m in metrics if not m.passed
@@ -1837,6 +1854,7 @@ def _audit_full_artifacts_directory(
         findings=findings,
         base_dir=base_dir,
         require_complete_directory_coverage=True,
+        full_scan=True,
     )
 
 
@@ -1988,6 +2006,7 @@ def _walk_directory_files(
     *,
     base_dir: Path,
     errors: list[str] | None = None,
+    aliases: list[str] | None = None,
 ) -> tuple[list[Path], list[str]]:
     """Collect directory files and flag unsafe symlinks; traversal errors are never ignored."""
     files: list[Path] = []
@@ -2016,10 +2035,12 @@ def _walk_directory_files(
             full = current / name
             if full.is_symlink():
                 dirnames.remove(name)
+                _record_alias(full, dir_resolved, aliases)
                 _check_walk_link(full, dir_resolved, base_dir, unsafe_symlinks, directory=True)
         for name in filenames:
             full = current / name
             if full.is_symlink():
+                _record_alias(full, dir_resolved, aliases)
                 target = _check_walk_link(
                     full, dir_resolved, base_dir, unsafe_symlinks, directory=False
                 )
@@ -2033,6 +2054,28 @@ def _walk_directory_files(
             "DIRECTORY_TRAVERSAL_ERROR",
         )
     return sorted(set(files)), sorted(set(unsafe_symlinks))
+
+
+def _record_alias(full: Path, dir_resolved: Path, aliases: list[str] | None) -> None:
+    if aliases is not None:
+        aliases.append(full.relative_to(dir_resolved).as_posix())
+
+
+def _full_scan_alias_findings(aliases: list[str]) -> list[Finding]:
+    if not aliases:
+        return []
+    return [
+        Finding(
+            code="INCOMPLETE_DIRECTORY_COVERAGE",
+            category="missing",
+            subject="policy.artifacts_dir",
+            message=(
+                "Full artifacts scan found symbolic-link entries that are not themselves "
+                "listed and SHA-256 verified in the manifest: "
+                + ", ".join(sorted(aliases)[:10]) + "."
+            ),
+        )
+    ]
 
 
 def _check_walk_link(
@@ -2184,6 +2227,7 @@ def _audit_directory_reference(
     findings: list[Finding],
     base_dir: Path | None,
     require_complete_directory_coverage: bool,
+    full_scan: bool = False,
 ) -> None:
     """Verify whole-directory completeness: every file inside the directory must be manifest-verified."""
     subject = f"{bench_name}.{role}"
@@ -2319,9 +2363,14 @@ def _audit_directory_reference(
         return
 
     traversal_errors: list[str] = []
+    aliases: list[str] = []
     disk_files, unsafe_symlinks = _walk_directory_files(
-        dir_resolved, base_dir=base_dir, errors=traversal_errors
+        dir_resolved,
+        base_dir=base_dir,
+        errors=traversal_errors,
+        aliases=aliases if full_scan else None,
     )
+    findings.extend(_full_scan_alias_findings(aliases))
     if traversal_errors:
         _record_traversal_errors(
             bench_name, role, ref_path, traversal_errors, entries, findings

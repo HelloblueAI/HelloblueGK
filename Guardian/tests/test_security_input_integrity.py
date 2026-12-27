@@ -63,6 +63,11 @@ class SecurityFixture(unittest.TestCase):
             "policy_version": "1.0.0",
             "required_artifact_paths": ["spec.txt"],
             "require_complete_directory_coverage": True,
+            "acceptance_criteria": {
+                "beam": {
+                    "deflection_mm": {"expected_unit": "mm", "max_relative_error": 0.01},
+                }
+            },
         }
         self.payload: dict[str, Any] = {
             "schema_version": "1.0.0",
@@ -633,7 +638,7 @@ class TestAtomicPrivateOutputs(SecurityFixture):
                 path.chmod(0o644)
             paths.append(path)
             args.extend([flag, str(path)])
-        code, _, err = self.cli(*args)
+        code, _, err = self.cli(*args, "--policy", str(self.policy_path))
         self.assertEqual(code, 0, err)
         for path in paths:
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)

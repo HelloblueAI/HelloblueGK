@@ -252,6 +252,8 @@ class TestIncompleteExternalReports(ExternalInteropTestCase):
     def test_no_policy_leaves_completeness_unverified(self) -> None:
         report = self._verify(policy_path=None)
         self.assertEqual(_axes(report), ("PASSED", "PASSED", "UNVERIFIED"))
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        self.assertIn("MISSING_AUDITOR_ACCEPTANCE_CRITERIA", _codes(report))
         self.assertIn(
             "NO_REQUIRED_EVIDENCE_POLICY",
             report.assessment.evidence_completeness.codes,

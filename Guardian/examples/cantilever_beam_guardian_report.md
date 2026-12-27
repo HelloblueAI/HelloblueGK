@@ -7,10 +7,10 @@
 - **Source Path:** `Guardian/examples/cantilever_beam_phase5_ci.json`
 - **Original Claimed `ok`:** `True`
 - **Independent Numerical Verification:** `PASS`
-- **Findings Summary:** 4 passed, 0 failed, 8 missing, 3 human review item(s)
+- **Findings Summary:** 3 passed, 0 failed, 9 missing, 3 human review item(s)
 - **Policy Version:** _not supplied_
 - **Policy SHA-256:** _not supplied_
-- **Acceptance Criteria Source:** Exporter-supplied tolerances; no auditor acceptance criteria were supplied. These limits were not independently selected by an auditor.
+- **Acceptance Criteria Source:** Exporter-supplied tolerances; no auditor acceptance criteria were supplied. These limits were not independently selected by an auditor and cannot produce a verified verdict.
 
 ## Assessment Summary
 
@@ -32,7 +32,7 @@
 
 | Benchmark | Metric | Unit | Measured | Analytical | Reported Error | Recomputed Error | Tolerance | Independent Check |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `fea_cantilever_beam` | `tip_deflection_mm` | mm | 1.51574 | 1.52678 | 0.7231% | 0.7231% | 5.0000% | **PASS** |
+| `fea_cantilever_beam` | `tip_deflection_mm` | mm | 1.51574 | 1.52678 | 0.7231% | 0.7231% | 5.0000% | **UNVERIFIED** |
 
 ## Provenance Audit
 
@@ -53,7 +53,6 @@
 
 ## What Passed
 
-- **[`METRIC_VERIFIED`]** (`fea_cantilever_beam.tip_deflection_mm`): Independently verified 'tip_deflection_mm' [mm\]: measured=1.51574, analytical=1.52678, recomputed error=0.7231% &lt;= tolerance 5.0000%.
 - **[`DECOMPOSITION_CONSISTENT`]** (`fea_cantilever_beam`): Analytical decomposition consistent: euler_bernoulli (1.52381 mm) + shear (0.00297143 mm) = 1.52678 mm == analytical tip_deflection_mm (1.52678 mm).
 - **[`PASS_FAIL_CONSISTENT`]** (`fea_cantilever_beam`): Independent numerical verification agrees with claimed ok=true (note: does not waive missing provenance or human review).
 - **[`PROVENANCE_SOLVER_VERSION`]** (`provenance.environment.solver`): Solver and version recorded: calculix 2.21.
@@ -64,6 +63,7 @@
 
 ## What Is Missing
 
+- **[`MISSING_AUDITOR_ACCEPTANCE_CRITERIA`]** (`fea_cantilever_beam.tip_deflection_mm`): Metric 'fea_cantilever_beam.tip_deflection_mm' has no independent auditor-controlled acceptance criterion. Supply 'acceptance_criteria' for this metric in an auditor policy; exporter tolerances cannot produce a verified verdict.
 - **[`MISSING_EVIDENCE_TYPE`]** (`evidence_classification`): Report does not explicitly declare 'evidence_type' (inferred 'simulated' from payload signals).
 - **[`MISSING_COMMIT_SHA`]** (`provenance.git.commit_sha`): Missing 40-character git commit SHA.
 - **[`MISSING_CI_RUN_URL`]** (`provenance.ci.run_url`): Missing CI run URL / execution link.

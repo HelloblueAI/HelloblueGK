@@ -85,7 +85,7 @@ Guardian reads only regular input files and rejects FIFOs, directories, sockets,
 
 Manifest and policy artifact paths must be canonical POSIX relative paths, such as `case/input.txt`. Backslashes, absolute paths, empty segments, `.`, `..`, and duplicate or aliased targets are rejected. Hard-linked artifacts are rejected without reporting their size or hash. A directory traversal error makes the directory coverage incomplete.
 
-The existing policy field `require_complete_directory_coverage` applies to directories referenced by the report. Set `"require_full_artifacts_scan": true` in the auditor policy to scan the entire `--artifacts-dir`, including hidden files, even when the report declares no `case_dir`. This option defaults to `false` and cannot be combined with `"require_complete_directory_coverage": false`.
+The existing policy field `require_complete_directory_coverage` applies to directories referenced by the report. Set `"require_full_artifacts_scan": true` in the auditor policy to scan the entire `--artifacts-dir`, including hidden files, even when the report declares no `case_dir`. This option defaults to `false` and cannot be combined with `"require_complete_directory_coverage": false` (that combination is `INVALID_POLICY`). The enabled flag is itself an active policy requirement. If every file is listed and SHA-256 verified, and all other requirements pass, `evidence_completeness` is `COMPLETE`. Unlisted files, symbolic links, traversal errors, or a missing `--artifacts-dir` make it `INCOMPLETE` and prevent a verified verdict.
 
 Markdown reports escape untrusted markup, and CLI errors remove terminal control and bidirectional characters. All five output options write UTF-8 files atomically with permissions `0600`. Output destinations that are symbolic links or non-regular files are refused.
 
@@ -114,8 +114,9 @@ engineering software. A simulated civilian steel-beam example is available in
 
 ## Auditor-Controlled Acceptance Criteria
 
-An auditor can define authoritative tolerances and expected units for each metric
-with the policy field `acceptance_criteria`. For example,
+A `VERIFIED_REQUIRES_HUMAN_REVIEW` verdict requires independent auditor-controlled
+`acceptance_criteria` for every metric, supplied through a separate auditor policy.
+The auditor defines authoritative tolerances and expected units for each metric. For example,
 `{"acceptance_criteria": {"case_1": {"displacement_mm": {"max_relative_error": 0.005, "expected_unit": "mm"}}}}`.
 A criterion may specify `max_relative_error`, `max_absolute_error`, or both.
 Absolute tolerances support zero and near-zero values and are required for Celsius
@@ -124,9 +125,15 @@ tolerance covers the difference.
 
 Units are checked against the case-sensitive registry in
 `src/gk_guardian/units.py`. Missing, unknown, or conflicting units prevent the
-affected metric from passing. Without auditor criteria, legacy reports continue to
-use exporter tolerances below 100%, and the output labels those tolerances as
-exporter-supplied.
+affected metric from passing. A metric without an auditor criterion produces
+`MISSING_AUDITOR_ACCEPTANCE_CRITERIA` and an overall `INCOMPLETE_EVIDENCE` verdict
+(exit code `2`), unless another check fails. Completeness is `UNVERIFIED` with no
+policy or an empty policy, and `INCOMPLETE` when an active policy omits a criterion.
+Exporter tolerances below 100% remain available only for diagnostic comparisons.
+
+Metric-name suffixes are case-sensitive: `_nm` means nanometers (`nm`), while
+`_Nm` and `_N_m` mean Newton-meters (`N*m`). Ambiguous or incorrectly cased suffixes,
+such as `_NM`, `_nM`, `_mn`, and `_mw`, produce `UNIT_CONFLICT`.
 
 JSON and Markdown reports record `policy_version` and `policy_sha256`. Duplicate
 keys anywhere in a policy file are rejected. See
