@@ -248,6 +248,14 @@ class TestRequiredMetricsPolicy(unittest.TestCase):
             },
             "optional_provenance_fields": ["ci.run_url"],
         }
+        criteria = self.policy["acceptance_criteria"][BENCH]
+        policy["acceptance_criteria"] = {
+            BENCH: {
+                name: copy.deepcopy(criteria[name])
+                for name in ("midspan_deflection_mm", "max_bending_stress_mpa")
+            },
+            "another_case": copy.deepcopy(criteria),
+        }
         self._assert_complete(self._json_verify(payload, policy))
 
         duplicate = copy.deepcopy(first)
@@ -295,13 +303,18 @@ class TestRequiredMetricsPolicy(unittest.TestCase):
         }
         report = self._json_verify(payload, policy)
         self.assertIn("POLICY_METRIC_PRESENT", {f.code for f in report.passed})
-        self._assert_complete(report)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        self.assertIn(
+            "MISSING_AUDITOR_ACCEPTANCE_CRITERIA", {f.code for f in report.missing}
+        )
         auditor_policy = copy.deepcopy(self.policy)
         auditor_policy["acceptance_criteria"][BENCH]["custom_value"] = {
             "max_relative_error": 0.005,
             "expected_unit": "dimensionless",
         }
         self._assert_complete(self._json_verify(payload, auditor_policy))
+        policy["acceptance_criteria"] = copy.deepcopy(auditor_policy["acceptance_criteria"])
+        self._assert_complete(self._json_verify(payload, policy))
 
     def test_metrics_only_policy_is_active(self) -> None:
         bare = {"required_metrics": {BENCH: list(METRICS)}}
@@ -314,9 +327,16 @@ class TestRequiredMetricsPolicy(unittest.TestCase):
         self.assertEqual(
             sum(f.code == "POLICY_METRIC_PRESENT" for f in report.passed), 3
         )
-        self._assert_complete(self._csv_verify(self._metrics_only()))
+        without_criteria = self._csv_verify(self._metrics_only())
+        self.assertEqual(without_criteria.verdict, VERDICT_INCOMPLETE)
+        self.assertEqual(
+            without_criteria.assessment.evidence_completeness.status, "INCOMPLETE"
+        )
+        controlled = self._metrics_only()
+        controlled["acceptance_criteria"] = copy.deepcopy(self.policy["acceptance_criteria"])
+        self._assert_complete(self._csv_verify(controlled))
         self._assert_complete(
-            self._json_verify(self._json_payload(), self._metrics_only())
+            self._json_verify(self._json_payload(), controlled)
         )
         self._remove_csv_metric("max_bending_stress_mpa")
         self._assert_missing_metric(
@@ -398,6 +418,7 @@ class TestRequiredMetricsPolicy(unittest.TestCase):
 
     def test_unknown_metric_policy_requirement_is_unverified(self) -> None:
         policy = self._metrics_only()
+        policy["acceptance_criteria"] = copy.deepcopy(self.policy["acceptance_criteria"])
         policy["required_metric_groups"] = {BENCH: list(METRICS)}
         report = self._csv_verify(policy)
         self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
@@ -425,6 +446,10 @@ class TestRequiredMetricsPolicy(unittest.TestCase):
     def test_missing_and_empty_policies_remain_unverified(self) -> None:
         report = self._csv_verify(no_policy=True)
         self.assertEqual(_axes(report), ("PASSED", "PASSED", "UNVERIFIED"))
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        self.assertIn(
+            "MISSING_AUDITOR_ACCEPTANCE_CRITERIA", {f.code for f in report.missing}
+        )
         self.assertEqual(
             report.assessment.evidence_completeness.codes,
             ["NO_REQUIRED_EVIDENCE_POLICY"],

@@ -167,6 +167,7 @@ def has_concrete_requirements(policy: EvidencePolicy) -> bool:
             policy.acceptance_criteria,
             policy.required_artifact_roles,
             policy.required_artifact_paths,
+            policy.require_full_artifacts_scan is True,
         )
     )
 
@@ -264,7 +265,13 @@ def assess(
 
     return AssessmentSummary(
         evidence_integrity=_integrity(artifacts, integrity_findings),
-        numerical_consistency=_numerical(benchmarks, numerical + benchmark_structure),
+        numerical_consistency=_numerical(
+            benchmarks,
+            [
+                f for f in numerical
+                if f.code != "MISSING_AUDITOR_ACCEPTANCE_CRITERIA"
+            ] + benchmark_structure,
+        ),
         evidence_completeness=_completeness(policy, completeness_gaps),
     )
 

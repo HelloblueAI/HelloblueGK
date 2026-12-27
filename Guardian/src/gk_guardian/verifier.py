@@ -37,6 +37,7 @@ from .checks import (
 )
 from .policy import (
     EvidencePolicy,
+    directory_policy_errors,
     evaluate_evidence_policy,
     load_evidence_policy,
     parse_evidence_policy,
@@ -148,17 +149,21 @@ def _coerce_policy(
     if policy is None:
         return None
     if isinstance(policy, EvidencePolicy):
+        errors: list[str] = []
         invalid = [
             path for path in policy.required_artifact_paths
             if canonical_relative_path(path) is None
         ]
         if invalid:
-            return replace(
-                policy,
-                parse_errors=policy.parse_errors + (
-                    "Policy field 'required_artifact_paths' contains unsafe or non-canonical paths.",
-                ),
+            errors.append(
+                "Policy field 'required_artifact_paths' contains unsafe or non-canonical paths."
             )
+        errors.extend(
+            error for error in directory_policy_errors(policy)
+            if error not in policy.parse_errors
+        )
+        if errors:
+            return replace(policy, parse_errors=policy.parse_errors + tuple(errors))
         return policy
     try:
         validate_structure(policy, allow_nonfinite=True)
@@ -394,9 +399,18 @@ def _verify_report_data(
     missing = [f for f in all_findings if f.category == "missing"]
     human_review = [f for f in all_findings if f.category == "human_review"]
 
+    auditor_controlled = (
+        resolved_policy is not None
+        and not resolved_policy.parse_errors
+        and bool(bench_verifications)
+        and all(
+            b.metrics and all(m.acceptance_source == "auditor" for m in b.metrics)
+            for b in bench_verifications
+        )
+    )
     if failed:
         verdict = VERDICT_FAILED
-    elif missing:
+    elif missing or not auditor_controlled:
         verdict = VERDICT_INCOMPLETE
     else:
         verdict = VERDICT_VERIFIED

@@ -316,7 +316,9 @@ class TestAuditorTolerances(AcceptanceTestBase):
         bench["tolerance"]["extra"] = 0.05
         bench["units"]["extra"] = "mm"
         report = self.verify(payload, self.policy())
-        self.assert_rejected(report, "MISSING_ACCEPTANCE_CRITERIA")
+        self.assert_rejected(report, "MISSING_AUDITOR_ACCEPTANCE_CRITERIA")
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        self.assertEqual(report.assessment.evidence_completeness.status, "INCOMPLETE")
         extra = next(m for m in report.benchmarks[0].metrics if m.metric == "extra")
         self.assertFalse(extra.passed)
         self.assertEqual(extra.acceptance_source, "missing")
@@ -351,9 +353,13 @@ class TestAuditorTolerances(AcceptanceTestBase):
         for policy in (None, self.legacy_policy()):
             with self.subTest(policy=policy):
                 report = self.verify(self.payload(), policy)
-                self.assert_verified(report)
+                self.assert_rejected(report, "MISSING_AUDITOR_ACCEPTANCE_CRITERIA")
+                self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
                 self.assertEqual(report.acceptance_criteria_source, "exporter")
-                self.assertEqual(self.metric(report).acceptance_source, "exporter")
+                self.assertEqual(self.metric(report).acceptance_source, "missing")
+                self.assertFalse(self.metric(report).passed)
+                expected = "UNVERIFIED" if policy is None else "INCOMPLETE"
+                self.assertEqual(report.assessment.evidence_completeness.status, expected)
                 self.assertIn("Exporter-supplied tolerances", render_markdown_report(report))
         report = self.verify(self.payload(), self.policy())
         self.assertIn("Auditor policy acceptance criteria", render_markdown_report(report))
@@ -491,8 +497,8 @@ class TestUnitRegistry(AcceptanceTestBase):
             with self.subTest(alias=alias):
                 self.assert_verified(
                     self.verify(
-                        self.payload(metric="moment_nm", unit=alias),
-                        self.policy("moment_nm", max_relative_error=0.05, expected_unit="N*m"),
+                        self.payload(metric="moment_Nm", unit=alias),
+                        self.policy("moment_Nm", max_relative_error=0.05, expected_unit="N*m"),
                     )
                 )
 
@@ -521,8 +527,14 @@ class TestUnitRegistry(AcceptanceTestBase):
                 self.assertFalse(self.metric(report).passed)
         self.assertEqual(infer_unit_from_key("axial_force_mN"), "mN")
         self.assertEqual(infer_unit_from_key("axial_force_MN"), "MN")
-        self.assert_verified(self.verify(self.payload(metric="axial_force_mN", unit="mN")))
-        self.assert_verified(self.verify(self.payload(metric="axial_force_MN", unit="MN")))
+        for metric, unit in (("axial_force_mN", "mN"), ("axial_force_MN", "MN")):
+            with self.subTest(metric=metric, unit=unit):
+                self.assert_verified(
+                    self.verify(
+                        self.payload(metric=metric, unit=unit),
+                        self.policy(metric, max_relative_error=0.05, expected_unit=unit),
+                    )
+                )
         self.assertNotEqual(canonical_unit("mN"), canonical_unit("MN"))
 
     def test_separate_measured_and_reference_units(self) -> None:
@@ -740,7 +752,12 @@ class TestExistingDemonstrations(unittest.TestCase):
         report = verify_report_file(GUARDIAN / "examples" / "cantilever_beam_phase5_ci.json")
         self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
         self.assertTrue(report.independent_math_ok)
-        self.assertTrue(report.benchmarks[0].metrics[0].passed)
+        metric = report.benchmarks[0].metrics[0]
+        self.assertFalse(metric.passed)
+        self.assertEqual(metric.acceptance_source, "missing")
+        self.assertIn(
+            "MISSING_AUDITOR_ACCEPTANCE_CRITERIA", {f.code for f in report.missing}
+        )
 
     def test_steel_beam_and_grounded_explanation(self) -> None:
         report = verify_report_file(

@@ -91,7 +91,8 @@ def _acceptance_description(source: str) -> str:
         "auditor": "Auditor policy acceptance criteria (authoritative).",
         "exporter": (
             "Exporter-supplied tolerances; no auditor acceptance criteria were supplied. "
-            "These limits were not independently selected by an auditor."
+            "These limits were not independently selected by an auditor and cannot "
+            "produce a verified verdict."
         ),
         "invalid_policy": "Invalid auditor policy; acceptance criteria could not be verified.",
     }
@@ -149,6 +150,12 @@ def render_markdown_report(report: GuardianReport) -> str:
     ]
 
     if report.benchmarks:
+        unverified_metrics = {
+            f.subject
+            for f in report.missing
+            if f.code == "MISSING_AUDITOR_ACCEPTANCE_CRITERIA"
+            and f.details.get("numerical_check_passed") is True
+        }
         lines.extend(
             [
                 "| Benchmark | Metric | Unit | Measured | Analytical | Reported Error | Recomputed Error | Tolerance | Independent Check |",
@@ -159,7 +166,13 @@ def render_markdown_report(report: GuardianReport) -> str:
             for m in bench.metrics:
                 unit_display = m.unit if m.unit else "MISSING"
                 status_label = "PASS" if m.passed else "FAIL"
-                if not m.passed and m.unit_source == "missing":
+                if not m.passed and (
+                    m.unit_source == "missing"
+                    or (
+                        m.acceptance_source == "missing"
+                        and f"{m.benchmark}.{m.metric}" in unverified_metrics
+                    )
+                ):
                     status_label = "UNVERIFIED"
                 lines.append(
                     f"| `{markdown_code(bench.name)}` | `{markdown_code(m.metric)}` | {markdown_text(unit_display)} | "

@@ -118,6 +118,36 @@ def _make_complete_bundle(tmp_dir: Path) -> dict[str, object]:
     }
 
 
+# Fixed auditor criteria for tests whose subject is otherwise passing verification.
+_CANTILEVER_CRITERIA = {
+    "cantilever_beam": {
+        "tip_deflection_mm": {"expected_unit": "mm", "max_relative_error": 0.05},
+    }
+}
+_FULL_BUNDLE_CRITERIA = {
+    **_CANTILEVER_CRITERIA,
+    "uniaxial_tension_bar": {
+        "axial_elongation_mm": {"expected_unit": "mm", "max_relative_error": 0.01},
+        "lateral_contraction_y_mm": {"expected_unit": "mm", "max_relative_error": 0.01},
+        "lateral_contraction_z_mm": {"expected_unit": "mm", "max_relative_error": 0.01},
+    },
+    "planar_poiseuille_flow": {
+        "centerline_velocity_m_s": {"expected_unit": "m/s", "max_relative_error": 0.05},
+        "pressure_gradient_m_s2": {"expected_unit": "m/s^2", "max_relative_error": 0.05},
+        "velocity_profile_l2": {"expected_unit": "dimensionless", "max_relative_error": 0.05},
+    },
+}
+
+
+def _auditor_policy(full: bool = False) -> dict:
+    """Return a fresh, independent auditor policy for the standard test bundles."""
+    return {
+        "acceptance_criteria": copy.deepcopy(
+            _FULL_BUNDLE_CRITERIA if full else _CANTILEVER_CRITERIA
+        )
+    }
+
+
 class TestGuardianCorrectReports(unittest.TestCase):
     """Tests for complete, valid reports that pass all independent checks."""
 
@@ -125,7 +155,7 @@ class TestGuardianCorrectReports(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             bundle = _make_complete_bundle(tmp_path)
-            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+            report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=_auditor_policy())
 
         self.assertEqual(report.verdict, VERDICT_VERIFIED)
         self.assertTrue(report.independent_math_ok)
@@ -225,11 +255,12 @@ class TestGuardianIncompleteReports(unittest.TestCase):
             "MISSING_ARTIFACT_MANIFEST",
             "EPHEMERAL_SOURCE_ARTIFACT",
             "MISSING_EVIDENCE_TYPE",
+            "MISSING_AUDITOR_ACCEPTANCE_CRITERIA",
         }
         self.assertTrue(expected_missing.issubset(missing_codes))
 
         passed_codes = {f.code for f in report.passed}
-        self.assertIn("METRIC_VERIFIED", passed_codes)
+        self.assertNotIn("METRIC_VERIFIED", passed_codes)
         self.assertIn("DECOMPOSITION_CONSISTENT", passed_codes)
         self.assertIn("PROVENANCE_SOLVER_VERSION", passed_codes)
 
@@ -528,6 +559,9 @@ class TestGuardianCLIAndIndependence(unittest.TestCase):
             bad_file = tmp_path / "bad.json"
             bad_file.write_text(json.dumps(bad_bundle), encoding="utf-8")
 
+            policy_file = tmp_path / "auditor_policy.json"
+            policy_file.write_text(json.dumps(_auditor_policy()), encoding="utf-8")
+
             old_stdout = sys.stdout
             try:
                 sys.stdout = io.StringIO()
@@ -537,6 +571,8 @@ class TestGuardianCLIAndIndependence(unittest.TestCase):
                         str(ok_file),
                         "--artifacts-dir",
                         str(tmp_path),
+                        "--policy",
+                        str(policy_file),
                         "--format",
                         "json",
                     ]
@@ -547,6 +583,8 @@ class TestGuardianCLIAndIndependence(unittest.TestCase):
                         str(bad_file),
                         "--artifacts-dir",
                         str(tmp_path),
+                        "--policy",
+                        str(policy_file),
                         "--format",
                         "json",
                     ]
@@ -655,7 +693,7 @@ class TestGuardianPhase11SourceArtifactCoverage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             bundle = _with_source_refs(_make_complete_bundle(tmp_path))
-            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+            report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=_auditor_policy())
         self.assertEqual(report.verdict, VERDICT_VERIFIED)
         self.assertIn("SOURCE_ARTIFACT_ACCOUNTED", {f.code for f in report.passed})
 
@@ -1060,7 +1098,7 @@ class TestGuardianPhase51RelativePathArtifacts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             bundle = _use_relative_path_keys(_with_source_refs(_make_complete_bundle(tmp_path)))
-            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+            report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=_auditor_policy())
         self.assertEqual(report.verdict, VERDICT_VERIFIED)
         codes = {f.code for f in report.failed}
         self.assertNotIn("CORRUPTED_ARTIFACT_ENTRY", codes)
@@ -1096,7 +1134,7 @@ class TestGuardianPhase51RelativePathArtifacts(unittest.TestCase):
             bundle = _with_source_refs(_make_complete_bundle(tmp_path))
             for item in bundle["artifacts"]:  # type: ignore[union-attr]
                 item["relative_path"] = item["path"]
-            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+            report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=_auditor_policy())
         self.assertEqual(report.verdict, VERDICT_VERIFIED)
 
     def test_relative_path_missing_referenced_source_still_caught(self) -> None:
@@ -1135,7 +1173,7 @@ class TestGuardianPhase51RelativePathArtifacts(unittest.TestCase):
             bench = bundle["benchmarks"]["cantilever_beam"]  # type: ignore[index]
             bench["details"]["inp_path"] = str(tmp_path / "fea_cantilever_beam/cantilever_beam.inp")
             bench["details"]["dat_path"] = str(tmp_path / "fea_cantilever_beam/cantilever_beam.dat")
-            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+            report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=_auditor_policy())
         self.assertTrue(
             is_ephemeral_path(str(tmp_path.resolve())),
             "test requires the temp dir to be under an ephemeral path marker",
@@ -1176,7 +1214,9 @@ class TestGuardianDirectErrorMetrics(unittest.TestCase):
     def test_valid_direct_l2_error_metric_passes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            report = verify_report_data(self._bundle(tmp_path), artifacts_dir=tmp_path)
+            report = verify_report_data(
+                self._bundle(tmp_path), artifacts_dir=tmp_path, policy=_auditor_policy(full=True)
+            )
         self.assertIn("DIRECT_ERROR_METRIC_VERIFIED", {f.code for f in report.passed})
         l2 = [
             m
@@ -1269,7 +1309,7 @@ class TestGuardianPhase51FullBundle(unittest.TestCase):
             tmp_path = Path(tmp)
             bundle = _make_phase51_bundle(tmp_path)
             bundle["evidence_type"] = "simulated"
-            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+            report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=_auditor_policy(full=True))
         self.assertEqual(report.failed, [])
         self.assertEqual(report.missing, [])
         self.assertEqual(report.verdict, VERDICT_VERIFIED)
@@ -1282,7 +1322,7 @@ class TestGuardianPhase51FullBundle(unittest.TestCase):
             tmp_path = Path(tmp)
             bundle = _make_phase51_bundle(tmp_path)
             bundle["ci"]["run_url"] = None  # type: ignore[index]
-            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+            report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=_auditor_policy(full=True))
         self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
         self.assertEqual(report.failed, [])
         self.assertEqual(
@@ -1405,6 +1445,7 @@ class TestGuardianRequiredEvidencePolicy(unittest.TestCase):
                     "fea_cantilever_beam/cantilever_beam.dat",
                 ],
                 "require_complete_directory_coverage": True,
+                **_auditor_policy(),
             }
             report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=policy)
         self.assertEqual(report.verdict, VERDICT_VERIFIED)
@@ -1492,7 +1533,9 @@ class TestGuardianRequiredEvidencePolicy(unittest.TestCase):
             tmp_path = Path(tmp)
             bundle = _make_complete_bundle(tmp_path)
             report = verify_report_data(bundle, artifacts_dir=tmp_path)
-        self.assertEqual(report.verdict, VERDICT_VERIFIED)
+        self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
+        self.assertEqual(report.assessment.evidence_completeness.status, "UNVERIFIED")
+        self.assertIn("MISSING_AUDITOR_ACCEPTANCE_CRITERIA", {f.code for f in report.missing})
         self.assertIn("NO_REQUIRED_EVIDENCE_POLICY", {f.code for f in report.human_review})
 
     def test_cli_policy_flag_end_to_end_and_overwrite_guard(self) -> None:
@@ -1508,6 +1551,7 @@ class TestGuardianRequiredEvidencePolicy(unittest.TestCase):
                 {
                     "required_benchmarks": ["cantilever_beam"],
                     "required_artifact_roles": ["solver_input", "solver_output"],
+                    **_auditor_policy(),
                 }
             ).encode("utf-8")
             policy_file.write_bytes(policy_bytes)
@@ -1642,7 +1686,7 @@ class TestGuardianWholeDirectoryCompleteness(unittest.TestCase):
                     "case_data/sub/b.txt": b"file b\n",
                 },
             )
-            report = verify_report_data(bundle, artifacts_dir=tmp_path)
+            report = verify_report_data(bundle, artifacts_dir=tmp_path, policy=_auditor_policy())
         self.assertEqual(report.verdict, VERDICT_VERIFIED)
         self.assertIn(
             "cantilever_beam.case_dir",

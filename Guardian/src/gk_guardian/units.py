@@ -110,10 +110,64 @@ UNIT_REGISTRY = MappingProxyType(
 
 OFFSET_TEMPERATURE_UNITS = frozenset({"C", "F"})
 
+# Longest matching suffix wins. Lowercase legacy spellings listed here are
+# explicit metric-name conventions only; declared unit labels remain case-sensitive.
 UNIT_SUFFIXES: tuple[tuple[str, str], ...] = (
+    # Compound units must precede their shorter component suffixes.
     ("_m_s2", "m/s^2"),
+    ("_mm_s2", "mm/s^2"),
+    ("_ft_s2", "ft/s^2"),
+    ("_rad_s2", "rad/s^2"),
     ("_m2_s", "m^2/s"),
     ("_m_s", "m/s"),
+    ("_mm_s", "mm/s"),
+    ("_km_s", "km/s"),
+    ("_km_h", "km/h"),
+    ("_ft_s", "ft/s"),
+    ("_rad_s", "rad/s"),
+    ("_deg_s", "deg/s"),
+    ("_kg_s", "kg/s"),
+    ("_kg_h", "kg/h"),
+    ("_kg_m3", "kg/m^3"),
+    ("_g_cm3", "g/cm^3"),
+    ("_N_m", "N*m"),
+    ("_Pa_m", "Pa/m"),
+    ("_kPa_m", "kPa/m"),
+    ("_Pa_s", "Pa*s"),
+    ("_J_kg", "J/kg"),
+    ("_kJ_kg", "kJ/kg"),
+    ("_Nm", "N*m"),
+    ("_kNm", "kN*m"),
+    ("_mN", "mN"),
+    ("_MN", "MN"),
+    ("_uN", "uN"),
+    ("_mW", "mW"),
+    ("_MW", "MW"),
+    ("_MJ", "MJ"),
+    ("_kJ", "kJ"),
+    ("_Wh", "Wh"),
+    ("_kWh", "kWh"),
+    ("_mg", "mg"),
+    ("_us", "us"),
+    ("_ns", "ns"),
+    ("_km", "km"),
+    ("_m2", "m^2"),
+    ("_mm2", "mm^2"),
+    ("_cm2", "cm^2"),
+    ("_m3", "m^3"),
+    ("_mm3", "mm^3"),
+    ("_cm3", "cm^3"),
+    ("_m4", "m^4"),
+    ("_mm4", "mm^4"),
+    ("_cm4", "cm^4"),
+    ("_hPa", "hPa"),
+    ("_kHz", "kHz"),
+    ("_MHz", "MHz"),
+    ("_GHz", "GHz"),
+    ("_mrad", "mrad"),
+    ("_mA", "mA"),
+    ("_kV", "kV"),
+    ("_mV", "mV"),
     ("_gpa", "GPa"),
     ("_mpa", "MPa"),
     ("_kpa", "kPa"),
@@ -128,7 +182,7 @@ UNIT_SUFFIXES: tuple[tuple[str, str], ...] = (
     ("_ft", "ft"),
     ("_pa", "Pa"),
     ("_kn", "kN"),
-    ("_nm", "N*m"),
+    ("_nm", "nm"),
     ("_ms", "ms"),
     ("_hz", "Hz"),
     ("_kg", "kg"),
@@ -142,6 +196,38 @@ UNIT_SUFFIXES: tuple[tuple[str, str], ...] = (
     ("_w", "W"),
     ("_j", "J"),
 )
+
+# Compound suffixes whose separator does not say whether the units are
+# multiplied or divided. Do not fall back to the final component.
+_AMBIGUOUS_SUFFIXES = frozenset(
+    {"_n_s", "_kn_s", "_kg_m", "_kg_m2", "_j_s", "_w_m", "_kn_m", "_n_mm", "_kn_mm"}
+)
+
+
+def _build_suffix_rules() -> tuple[tuple[str, MappingProxyType], ...]:
+    rules: dict[str, dict[str, str]] = {}
+    for suffix, unit in UNIT_SUFFIXES:
+        accepted = rules.setdefault(suffix.lower(), {})
+        accepted[suffix] = unit
+    # Preserve the previously documented lowercase and canonical spellings.
+    legacy = {
+        "_m_s2", "_m2_s", "_m_s", "_gpa", "_mpa", "_kpa", "_pct", "_ratio",
+        "_deg", "_rad", "_mm", "_cm", "_um", "_in", "_ft", "_pa", "_kn",
+        "_nm", "_ms", "_hz", "_kg", "_kw", "_m", "_n", "_k", "_c", "_s",
+        "_g", "_w", "_j",
+    }
+    for suffix, unit in UNIT_SUFFIXES:
+        if suffix in legacy:
+            canonical_suffix = "_" + unit
+            if canonical_suffix.lower() == suffix.lower():
+                rules[suffix.lower()][canonical_suffix] = unit
+    for suffix in _AMBIGUOUS_SUFFIXES:
+        rules[suffix] = {}
+    ordered = sorted(rules.items(), key=lambda item: -len(item[0]))
+    return tuple((key, MappingProxyType(value)) for key, value in ordered)
+
+
+_SUFFIX_RULES = _build_suffix_rules()
 
 
 def canonical_unit(value: object) -> str | None:
@@ -163,42 +249,54 @@ def is_offset_temperature(value: object) -> bool:
     return canonical_unit(value) in OFFSET_TEMPERATURE_UNITS
 
 
-def infer_unit_from_key(metric_key: str) -> str | None:
-    """Infer a unit from a metric-key suffix, preserving SI prefix case."""
-    if not isinstance(metric_key, str):
+def _match_suffix(metric_key: str) -> tuple[str, MappingProxyType] | None:
+    """Find the longest recognized suffix family, comparing case only to group it."""
+    if not isinstance(metric_key, str) or "_" not in metric_key:
         return None
-    if metric_key.endswith("_mN"):
-        return "mN"
-    if metric_key.endswith("_MN"):
-        return "MN"
     lowered = metric_key.lower()
-    if lowered.endswith("_mn"):
-        return None
-    for suffix, unit in UNIT_SUFFIXES:
+    for suffix, accepted in _SUFFIX_RULES:
         if lowered.endswith(suffix):
-            return unit
+            return suffix, accepted
     return None
+
+
+def infer_unit_from_key(metric_key: str) -> str | None:
+    """Infer a unit only from an exact, recognized metric-key suffix."""
+    matched = _match_suffix(metric_key)
+    if matched is None:
+        return None
+    suffix, accepted = matched
+    actual = metric_key[-len(suffix):]
+    return accepted.get(actual)
 
 
 def suffix_problem(metric_key: str) -> str | None:
     """Describe an ambiguous or incorrectly cased unit suffix in a metric key."""
-    if not isinstance(metric_key, str):
+    matched = _match_suffix(metric_key)
+    if matched is None:
         return None
-    if metric_key.endswith(("_mN", "_MN")):
+    suffix, accepted = matched
+    actual = metric_key[-len(suffix):]
+    if actual in accepted:
         return None
-    lowered = metric_key.lower()
-    if lowered.endswith("_mn"):
+    if suffix == "_nm":
+        return (
+            f"Metric '{metric_key}' has an ambiguous or incorrectly cased unit suffix "
+            f"'{actual}'; use '_nm' for nanometers (nm) or '_Nm' / '_N_m' for "
+            "Newton-meters (N*m)."
+        )
+    if suffix == "_mn":
         return (
             f"Metric '{metric_key}' has an ambiguous force suffix; "
             "use '_mN' for millinewtons or '_MN' for meganewtons."
         )
-    for suffix, unit in UNIT_SUFFIXES:
-        if lowered.endswith(suffix):
-            actual = metric_key[-len(suffix):]
-            if actual in (suffix, "_" + unit):
-                return None
-            return (
-                f"Metric '{metric_key}' has an incorrectly cased unit suffix "
-                f"'{actual}'; expected '{suffix}'."
-            )
-    return None
+    if not accepted:
+        return (
+            f"Metric '{metric_key}' has an ambiguous compound unit suffix '{actual}'; "
+            "rename the metric and declare an unambiguous unit."
+        )
+    expected = ", ".join(f"'{name}' ({unit})" for name, unit in accepted.items())
+    return (
+        f"Metric '{metric_key}' has an ambiguous or incorrectly cased unit suffix "
+        f"'{actual}'; expected {expected}."
+    )

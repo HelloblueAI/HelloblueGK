@@ -519,6 +519,23 @@ def _parse_full_scan(data: Mapping[str, Any], errors: list[str]) -> bool:
     return value
 
 
+def directory_policy_errors(policy: EvidencePolicy) -> list[str]:
+    """Validate directory-scan flags, including directly constructed policy objects."""
+    errors: list[str] = []
+    for name in ("require_full_artifacts_scan", "require_complete_directory_coverage"):
+        value = getattr(policy, name)
+        if not isinstance(value, bool):
+            errors.append(
+                f"Policy field '{name}' must be a boolean, got {type(value).__name__}."
+            )
+    if policy.require_full_artifacts_scan is True and policy.require_complete_directory_coverage is False:
+        errors.append(
+            "Policy field 'require_full_artifacts_scan' cannot be enabled when "
+            "'require_complete_directory_coverage' is false."
+        )
+    return errors
+
+
 def _parse_policy_version(data: Mapping[str, Any], errors: list[str]) -> str | None:
     if "policy_version" not in data:
         return UNVERSIONED_POLICY
