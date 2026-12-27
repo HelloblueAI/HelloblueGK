@@ -89,6 +89,27 @@ specification and instructions for using Guardian with exports from existing
 engineering software. A simulated civilian steel-beam example is available in
 [`examples/external_steel_beam/`](examples/external_steel_beam/steel_beam_guardian_report.md).
 
+## Auditor-Controlled Acceptance Criteria
+
+An auditor can define authoritative tolerances and expected units for each metric
+with the policy field `acceptance_criteria`. For example,
+`{"acceptance_criteria": {"case_1": {"displacement_mm": {"max_relative_error": 0.005, "expected_unit": "mm"}}}}`.
+A criterion may specify `max_relative_error`, `max_absolute_error`, or both.
+Absolute tolerances support zero and near-zero values and are required for Celsius
+and Fahrenheit temperatures. Opposite signs fail unless an auditor-defined absolute
+tolerance covers the difference.
+
+Units are checked against the case-sensitive registry in
+`src/gk_guardian/units.py`. Missing, unknown, or conflicting units prevent the
+affected metric from passing. Without auditor criteria, legacy reports continue to
+use exporter tolerances below 100%, and the output labels those tolerances as
+exporter-supplied.
+
+JSON and Markdown reports record `policy_version` and `policy_sha256`. Duplicate
+keys anywhere in a policy file are rejected. See
+[External Interoperability](docs/EXTERNAL_INTEROP.md#auditor-controlled-acceptance-criteria)
+for details.
+
 ## Evidence-Grounded Explanations (Phase 3)
 
 Add `--explain` to a verification command to generate an optional, offline,

@@ -15,10 +15,18 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
+from .acceptance import (
+    UNVERSIONED_POLICY,
+    AcceptanceCriterion,
+    canonical_policy_sha256,
+    matches_benchmark,
+    parse_acceptance_criteria,
+)
 from .models import (
     EVIDENCE_HYBRID,
     EVIDENCE_PHYSICAL,
@@ -42,6 +50,7 @@ KNOWN_POLICY_KEYS = frozenset(
         "required_provenance_fields",
         "required_benchmarks",
         "required_metrics",
+        "acceptance_criteria",
         "required_artifact_roles",
         "required_artifact_paths",
         "require_complete_directory_coverage",
@@ -107,6 +116,8 @@ class EvidencePolicy:
     source_path: str | None = None
     optional_provenance_fields: tuple[str, ...] = ()
     required_metrics: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    acceptance_criteria: tuple[AcceptanceCriterion, ...] = ()
+    policy_sha256: str | None = None
 
 
 def _normalize_policy_rel_path(raw: str) -> str | None:
@@ -364,7 +375,7 @@ def parse_evidence_policy(
                 )
             )
 
-    policy_version = _parse_optional_str(data, "policy_version", errors)
+    policy_version = _parse_policy_version(data, errors)
     name = _parse_optional_str(data, "name", errors)
     description = _parse_optional_str(data, "description", errors)
 
@@ -407,6 +418,12 @@ def parse_evidence_policy(
 
     required_benchmarks = _parse_string_list(data, "required_benchmarks", errors)
     required_metrics = _parse_required_metrics(data, errors)
+    acceptance_criteria = parse_acceptance_criteria(data, required_metrics, errors)
+    policy_sha256 = None
+    try:
+        policy_sha256 = canonical_policy_sha256(data)
+    except (TypeError, ValueError, RecursionError) as exc:
+        errors.append(f"Policy cannot be represented as canonical JSON: {exc}.")
     required_roles = _parse_required_roles(data.get("required_artifact_roles"), errors, unknown)
 
     raw_paths = _parse_string_list(data, "required_artifact_paths", errors)
@@ -450,7 +467,22 @@ def parse_evidence_policy(
         source_path=source_path,
         optional_provenance_fields=tuple(optional_provenance),
         required_metrics=required_metrics,
+        acceptance_criteria=acceptance_criteria,
+        policy_sha256=policy_sha256,
     )
+
+
+def _parse_policy_version(data: Mapping[str, Any], errors: list[str]) -> str | None:
+    if "policy_version" not in data:
+        return UNVERSIONED_POLICY
+    value = data["policy_version"]
+    if isinstance(value, str) and value.strip():
+        return value
+    errors.append(
+        "Policy field 'policy_version' must be a non-empty string, "
+        f"got {value!r}."
+    )
+    return None
 
 
 def _parse_optional_provenance(
@@ -506,14 +538,31 @@ def load_evidence_policy(policy_path: str | Path) -> EvidencePolicy:
             duplicates[id(result)] = (result, repeated)
         return result
 
+    digest: str | None = None
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_object)
+        content = path.read_bytes()
+        digest = hashlib.sha256(content).hexdigest()
+        payload = json.loads(content.decode("utf-8"), object_pairs_hook=_object)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         return EvidencePolicy(
             parse_errors=(f"Failed to parse policy JSON '{source_str}': {exc}",),
             source_path=source_str,
+            policy_sha256=digest,
         )
-    policy = parse_evidence_policy(payload, source_path=source_str)
+    policy = replace(
+        parse_evidence_policy(payload, source_path=source_str),
+        policy_sha256=digest,
+    )
+    errors = _duplicate_policy_errors(payload, duplicates)
+    if errors:
+        return replace(policy, parse_errors=policy.parse_errors + tuple(errors))
+    return policy
+
+
+def _duplicate_policy_errors(
+    payload: Any,
+    duplicates: dict[int, tuple[dict[str, Any], list[str]]],
+) -> list[str]:
     errors: list[str] = []
     if isinstance(payload, dict):
         if "required_metrics" in duplicates.get(id(payload), ({}, []))[1]:
@@ -522,9 +571,13 @@ def load_evidence_policy(policy_path: str | Path) -> EvidencePolicy:
         if isinstance(metrics, dict):
             for key in duplicates.get(id(metrics), ({}, []))[1]:
                 errors.append(f"Policy field 'required_metrics' repeats benchmark '{key}'.")
-    if errors:
-        return replace(policy, parse_errors=policy.parse_errors + tuple(errors))
-    return policy
+    for obj, repeated in duplicates.values():
+        for key in repeated:
+            errors.append(
+                f"Policy JSON contains duplicate key {key!r}; every policy key must "
+                "be unique within its object."
+            )
+    return errors
 
 
 def _evaluate_policy_evidence_types(
@@ -712,6 +765,64 @@ def _evaluate_policy_metrics(
                 )
 
 
+def _evaluate_acceptance_coverage(
+    policy: EvidencePolicy,
+    data: NormalizedEvidenceInput,
+    findings: list[Finding],
+) -> None:
+    """Require every auditor criterion to correspond to submitted measured evidence."""
+    for criterion in policy.acceptance_criteria:
+        matches = [
+            bench for bench in data.benchmarks
+            if matches_benchmark(bench, criterion.benchmark)
+        ]
+        subject = f"policy.acceptance_criteria.{criterion.benchmark}.{criterion.metric}"
+        present = bool(matches) and all(
+            _criterion_present(bench, criterion.metric) for bench in matches
+        )
+        if not present:
+            findings.append(
+                Finding(
+                    code="MISSING_ACCEPTANCE_METRIC",
+                    category="missing",
+                    subject=subject,
+                    message=(
+                        f"Auditor acceptance criterion for '{criterion.benchmark}."
+                        f"{criterion.metric}' has no corresponding measured value."
+                    ),
+                )
+            )
+    for bench in data.benchmarks:
+        names = {
+            c.benchmark for c in policy.acceptance_criteria
+            if matches_benchmark(bench, c.benchmark)
+        }
+        if len(names) > 1:
+            findings.append(
+                Finding(
+                    code="CONTRADICTORY_ACCEPTANCE_CRITERIA",
+                    category="failed",
+                    subject=bench.name,
+                    message=(
+                        f"Benchmark '{bench.name}' matches multiple auditor benchmark "
+                        f"criteria: {', '.join(sorted(names))}."
+                    ),
+                )
+            )
+
+
+def _criterion_present(bench: NormalizedBenchmark, metric: str) -> bool:
+    if _has_measured_metric(bench, metric):
+        return True
+    error_key = f"{metric}_error"
+    return (
+        metric not in bench.measured
+        and metric not in bench.analytical
+        and _has_measured_metric(bench, error_key)
+        and (metric in bench.relative_error or metric in bench.tolerance)
+    )
+
+
 def _evaluate_policy_artifact_roles(
     policy: EvidencePolicy,
     artifacts: list[ArtifactAuditEntry],
@@ -865,6 +976,7 @@ def evaluate_evidence_policy(
     _evaluate_policy_provenance(policy, provenance, findings)
     _evaluate_policy_benchmarks(policy, data, findings)
     _evaluate_policy_metrics(policy, data, findings)
+    _evaluate_acceptance_coverage(policy, data, findings)
     _evaluate_policy_artifact_roles(policy, artifacts, findings)
     _evaluate_policy_artifact_paths(policy, artifacts, findings)
     return findings

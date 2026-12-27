@@ -340,7 +340,13 @@ class TestIncompleteExternalReports(ExternalInteropTestCase):
         second["evidence_type"] = ""
         rows.append(second)
         self._write_rows(rows)
-        report = self._verify()
+        policy = self._load(self.policy)
+        criteria = policy["acceptance_criteria"]
+        criteria["second_beam"] = {
+            metric: dict(criterion)
+            for metric, criterion in criteria[rows[0]["benchmark"]].items()
+        }
+        report = self._verify(policy=policy)
         self.assertEqual(report.verdict, VERDICT_INCOMPLETE)
         self.assertIn("MISSING_EVIDENCE_TYPE", _codes(report))
         self.assertEqual(report.assessment.evidence_completeness.status, "INCOMPLETE")

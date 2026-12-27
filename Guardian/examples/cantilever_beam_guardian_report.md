@@ -8,6 +8,9 @@
 - **Original Claimed `ok`:** `True`
 - **Independent Numerical Verification:** `PASS`
 - **Findings Summary:** 4 passed, 0 failed, 8 missing, 3 human review item(s)
+- **Policy Version:** _not supplied_
+- **Policy SHA-256:** _not supplied_
+- **Acceptance Criteria Source:** Exporter-supplied tolerances; no auditor acceptance criteria were supplied. These limits were not independently selected by an auditor.
 
 ## Assessment Summary
 
