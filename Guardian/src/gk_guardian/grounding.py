@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import re
 from typing import Any
 
@@ -18,6 +19,11 @@ from .explanation_models import (
     required_caveats,
 )
 from .explanation_safety import check_explanation_safety
+from .explanation_templates import (
+    TemplateBindingError,
+    check_template_claim,
+    render_template_claim,
+)
 from .grounding_semantics import check_semantics
 from .grounding_structure import normalize_explanation
 from .grounding_text import check_assertions, check_numbers, check_references
@@ -81,7 +87,7 @@ def _check_claim(
     index: int,
 ) -> list[GroundingViolation]:
     by_id = {anchor.anchor_id: anchor for anchor in catalog}
-    violations: list[GroundingViolation] = []
+    violations: list[GroundingViolation] = check_template_claim(claim, catalog, index)
     cited: list[EvidenceAnchor] = []
     for ref in claim.evidence_refs:
         if ref in by_id:
@@ -201,6 +207,28 @@ def _check_coverage(
     return violations
 
 
+def materialize_template_claims(
+    report: VerificationReport, explanation: GroundedExplanation
+) -> GroundedExplanation:
+    """Render claims whose provider omitted text; never replace supplied text."""
+    if all(claim.text for claim in explanation.claims):
+        return explanation
+    catalog = extract_evidence_catalog(report)
+    claims: list[ExplanationClaim] = []
+    for claim in explanation.claims:
+        if not claim.text and claim.template_id is not None:
+            try:
+                rendered = render_template_claim(
+                    claim.template_id, claim.section, claim.evidence_refs, catalog
+                )
+            except TemplateBindingError:
+                pass
+            else:
+                claim = replace(claim, text=rendered.text)
+        claims.append(claim)
+    return replace(explanation, claims=tuple(claims))
+
+
 def validate_explanation_grounding(
     report: VerificationReport, explanation: Any
 ) -> GroundingValidation:
@@ -208,6 +236,7 @@ def validate_explanation_grounding(
     try:
         normalized, violations = normalize_explanation(explanation)
         if normalized is not None:
+            normalized = materialize_template_claims(report, normalized)
             catalog = extract_evidence_catalog(report)
             caveats = required_caveats(report)
             violations.extend(_check_header(report, normalized))

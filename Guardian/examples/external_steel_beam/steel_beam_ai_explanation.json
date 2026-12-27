@@ -16,7 +16,8 @@
         "evidence_refs": [
           "verdict"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "verdict_summary"
       },
       {
         "section": "assessment",
@@ -24,7 +25,8 @@
         "evidence_refs": [
           "assessment:evidence_integrity"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "assessment_axis_status"
       },
       {
         "section": "assessment",
@@ -32,7 +34,8 @@
         "evidence_refs": [
           "assessment:numerical_consistency"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "assessment_axis_status"
       },
       {
         "section": "assessment",
@@ -40,7 +43,8 @@
         "evidence_refs": [
           "assessment:evidence_completeness"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "assessment_axis_status"
       },
       {
         "section": "human_review",
@@ -53,7 +57,8 @@
             "field": "code",
             "value": "SIMULATION_NOT_PHYSICAL"
           }
-        ]
+        ],
+        "template_id": "finding_summary"
       },
       {
         "section": "human_review",
@@ -66,7 +71,8 @@
             "field": "code",
             "value": "OPTIONAL_PROVENANCE_NOT_SUPPLIED"
           }
-        ]
+        ],
+        "template_id": "finding_summary"
       },
       {
         "section": "human_review",
@@ -79,7 +85,8 @@
             "field": "code",
             "value": "ENGINEERING_DOMAIN_REVIEW"
           }
-        ]
+        ],
+        "template_id": "finding_summary"
       },
       {
         "section": "evidence",
@@ -87,7 +94,8 @@
         "evidence_refs": [
           "provenance"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "provenance_status"
       },
       {
         "section": "evidence",
@@ -95,7 +103,8 @@
         "evidence_refs": [
           "provenance:0"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "provenance_status"
       },
       {
         "section": "evidence",
@@ -103,7 +112,8 @@
         "evidence_refs": [
           "provenance:1"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "provenance_status"
       },
       {
         "section": "evidence",
@@ -111,7 +121,8 @@
         "evidence_refs": [
           "provenance:2"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "provenance_status"
       },
       {
         "section": "evidence",
@@ -119,7 +130,8 @@
         "evidence_refs": [
           "provenance:3"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "provenance_status"
       },
       {
         "section": "evidence",
@@ -127,7 +139,8 @@
         "evidence_refs": [
           "provenance:4"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "provenance_status"
       },
       {
         "section": "evidence",
@@ -135,7 +148,8 @@
         "evidence_refs": [
           "benchmark:0"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "benchmark_status"
       },
       {
         "section": "evidence",
@@ -164,7 +178,8 @@
             "field": "unit",
             "value": "MPa"
           }
-        ]
+        ],
+        "template_id": "metric_evidence_summary"
       },
       {
         "section": "evidence",
@@ -193,7 +208,8 @@
             "field": "unit",
             "value": "mm"
           }
-        ]
+        ],
+        "template_id": "metric_evidence_summary"
       },
       {
         "section": "evidence",
@@ -222,7 +238,8 @@
             "field": "unit",
             "value": "kN"
           }
-        ]
+        ],
+        "template_id": "metric_evidence_summary"
       },
       {
         "section": "evidence",
@@ -230,7 +247,8 @@
         "evidence_refs": [
           "artifact:0"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "artifact_status"
       },
       {
         "section": "evidence",
@@ -238,7 +256,8 @@
         "evidence_refs": [
           "artifact:1"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "artifact_status"
       },
       {
         "section": "caveats",
@@ -246,7 +265,8 @@
         "evidence_refs": [
           "data_origin"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "origin_caveat"
       },
       {
         "section": "caveats",
@@ -254,7 +274,8 @@
         "evidence_refs": [
           "data_origin"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "simulated_origin_caveat"
       },
       {
         "section": "human_review",
@@ -262,7 +283,8 @@
         "evidence_refs": [
           "verdict"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "human_review_notice"
       },
       {
         "section": "human_review",
@@ -270,7 +292,8 @@
         "evidence_refs": [
           "verdict"
         ],
-        "assertions": []
+        "assertions": [],
+        "template_id": "no_approval_notice"
       }
     ]
   },

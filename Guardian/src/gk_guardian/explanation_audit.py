@@ -241,3 +241,8 @@ def build_audit_entries(report: VerificationReport) -> tuple[AuditEntry, ...]:
         )
     )
     return tuple(entries)
+
+
+# Shared predicates used by approved explanation templates.
+is_contradiction = _is_contradiction
+is_missing = _is_missing

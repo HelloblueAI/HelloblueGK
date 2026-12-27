@@ -116,6 +116,19 @@ See the committed civilian steel-beam
 [JSON explanation](examples/external_steel_beam/steel_beam_ai_explanation.json),
 and [explanation documentation and limitations](docs/AI_EXPLANATIONS.md).
 
+## Evidence Grounding Hardening (Phase 3.2)
+
+Every explanation claim must specify an approved `template_id` from the
+versioned catalog in `Guardian/src/gk_guardian/explanation_templates.py`.
+Guardian renders each template from the cited evidence in the deterministic
+report and rejects free-form, altered, or incorrectly bound claims, even when
+they cite valid evidence IDs. Providers may select, order, and group approved
+claims, or omit `text` so Guardian renders it. Existing provider integrations
+must migrate to this structured format.
+
+See [explanation documentation](docs/AI_EXPLANATIONS.md#phase-32--evidence-grounding-hardening)
+for the template workflow and its limitations.
+
 ## Running Tests
 
 ```bash

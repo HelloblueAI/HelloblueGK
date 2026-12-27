@@ -118,6 +118,7 @@ class ExplanationClaim:
     text: str
     evidence_refs: tuple[str, ...]
     assertions: tuple[ClaimAssertion, ...] = ()
+    template_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -125,6 +126,7 @@ class ExplanationClaim:
             "text": self.text,
             "evidence_refs": list(self.evidence_refs),
             "assertions": [{"field": a.field, "value": a.value} for a in self.assertions],
+            "template_id": self.template_id,
         }
 
 
@@ -244,6 +246,7 @@ def _summary_anchors(report: VerificationReport) -> list[EvidenceAnchor]:
             inferred_type=cls.inferred_type,
             is_physical_measurement=cls.is_physical_measurement,
             contradiction=cls.contradiction,
+            summary=cls.summary,
         )
     )
     return anchors
@@ -393,7 +396,12 @@ def required_caveats(report: VerificationReport) -> tuple[ExplanationClaim, ...]
     caveats: list[ExplanationClaim] = []
     cls = report.evidence_classification
     if cls.classification == "simulated":
-        caveats.append(ExplanationClaim("caveats", SIMULATED_CAVEAT, ("data_origin",)))
+        caveats.append(
+            ExplanationClaim(
+                "caveats", SIMULATED_CAVEAT, ("data_origin",),
+                template_id="simulated_origin_caveat",
+            )
+        )
     elif cls.classification == "hybrid":
         caveats.append(
             ExplanationClaim(
@@ -401,6 +409,7 @@ def required_caveats(report: VerificationReport) -> tuple[ExplanationClaim, ...]
                 "The evidence combines simulated and physical data; simulated results do not "
                 "constitute physical or experimental validation.",
                 ("data_origin",),
+                template_id="hybrid_origin_caveat",
             )
         )
     elif cls.classification != "physical_measurement" or cls.contradiction:
@@ -410,6 +419,7 @@ def required_caveats(report: VerificationReport) -> tuple[ExplanationClaim, ...]
                 "The data origin is unknown or contradictory; physical or experimental "
                 "validation has not been established.",
                 ("data_origin",),
+                template_id="unknown_origin_caveat",
             )
         )
     completeness = report.assessment.evidence_completeness.status
@@ -419,7 +429,13 @@ def required_caveats(report: VerificationReport) -> tuple[ExplanationClaim, ...]
                 "caveats",
                 f"Evidence completeness is {completeness}; the evidence must not be treated as complete.",
                 ("assessment:evidence_completeness",),
+                template_id="completeness_caveat",
             )
         )
-    caveats.append(ExplanationClaim("human_review", HUMAN_REVIEW_CAVEAT, ("verdict",)))
+    caveats.append(
+        ExplanationClaim(
+            "human_review", HUMAN_REVIEW_CAVEAT, ("verdict",),
+            template_id="human_review_notice",
+        )
+    )
     return tuple(caveats)

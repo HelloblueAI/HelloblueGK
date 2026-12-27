@@ -40,6 +40,7 @@ from gk_guardian.explanation_models import (
     extract_evidence_catalog,
 )
 from gk_guardian.explanation_safety import DATA_BEGIN, DATA_END, WITHHELD, fence_data
+from gk_guardian.explanation_templates import render_template_claim
 from gk_guardian.grounding import validate_explanation_grounding
 
 GUARDIAN = Path(__file__).resolve().parents[1]
@@ -558,18 +559,33 @@ class TestEngineeringDecisionBoundary(Phase31Case):
                 )
 
     def test_evidence_audit_actions_remain_allowed(self) -> None:
-        for text in (
-            "Supply the missing documentation and rerun verification.",
-            "Reconcile the reported error with the recomputed error.",
-            "Route this item to a qualified human engineer for review.",
-            "Restore the original artifact and verify its hash again.",
-            "Guardian does not prescribe engineering design changes.",
-        ):
+        cases = (
+            ("supply_documentation_review", "metric:0:0",
+             "Supply the missing documentation and rerun verification."),
+            ("reconcile_error_review", "metric:0:0",
+             "Reconcile the reported error with the recomputed error."),
+            ("review_action", "metric:0:0",
+             "Route this item to a qualified human engineer for review."),
+            ("restore_artifact_review", "artifact:0",
+             "Restore the original artifact and verify its hash again."),
+            ("no_design_recommendation_notice", "verdict",
+             "Guardian does not prescribe engineering design changes."),
+        )
+        catalog = extract_evidence_catalog(self.good)
+        for template_id, ref, text in cases:
             with self.subTest(text=text):
+                claim = render_template_claim(template_id, "human_review", (ref,), catalog)
+                self.assertEqual(claim.text, text)
+                provider = ExternalProvider(
+                    lambda e, c=claim: replace(e, claims=e.claims + (c,))
+                )
                 result = explain_verification_report(
-                    self.good, append(text, "metric:0:0"), allow_external_ai=True
+                    self.good, provider, allow_external_ai=True
                 )
                 self.assertEqual(result.status, "GROUNDED", result.violations)
+                self.assert_rejected(
+                    self.good, append(text, ref), "UNGROUNDED_FREE_TEXT"
+                )
 
     def test_approval_text_inside_recorded_evidence_is_neutralized(self) -> None:
         report = self.edit(
