@@ -89,6 +89,16 @@ specification and instructions for using Guardian with exports from existing
 engineering software. A simulated civilian steel-beam example is available in
 [`examples/external_steel_beam/`](examples/external_steel_beam/steel_beam_guardian_report.md).
 
+## Evidence-Grounded Explanations (Phase 3)
+
+Add `--explain` to a verification command to generate an optional, offline,
+read-only explanation whose claims cite the deterministic verification report.
+Use `--explain-markdown PATH` or `--explain-json PATH` to save separate files,
+or `--prompt-bundle PATH` to export input for a model of your choice.
+These options are disabled by default and use the existing output overwrite
+guards. Ungrounded explanations are rejected without changing the verification
+report. See [`Guardian/docs/AI_EXPLANATIONS.md`](docs/AI_EXPLANATIONS.md).
+
 ## Running Tests
 
 ```bash
@@ -100,4 +110,4 @@ PYTHONPATH=Guardian/src python3 -m unittest discover -s Guardian/tests -v
 - **Read-only audit only:** Guardian does not re-run CalculiX, OpenFOAM, or any external solver, and does not validate physics modeling assumptions, boundary conditions, material models, or mesh convergence.
 - **Offline-only provenance checks:** Guardian validates the format and completeness of commit SHAs, CI URLs, and timestamps locally, but does not call GitHub or CI APIs to verify remote existence.
 - **Unit inference scope:** Unit checks use explicit `units` metadata or recognized metric-key suffixes; custom unitless keys are flagged as missing units for human review.
-- **No LLM and no automated sign-off:** Phase 1 uses deterministic pure-Python rules only. Guardian never approves hardware, flight, or safety-critical decisions; qualified human engineering review is always required.
+- **No bundled LLM and no automated sign-off:** Verification uses deterministic pure-Python rules only; optional explanations are read-only commentary. Guardian never approves hardware, flight, or safety-critical decisions; qualified human engineering review is always required.

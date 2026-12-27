@@ -5,6 +5,11 @@ from __future__ import annotations
 import argparse
 import sys
 
+from .explanation_cli import (
+    add_explanation_arguments,
+    explanation_requested,
+    write_explanation_outputs,
+)
 from .models import VERDICT_FAILED, VERDICT_INCOMPLETE, VERDICT_VERIFIED
 from .report import (
     UnsafeOutputPathError,
@@ -75,6 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional output path to write the Markdown verification report.",
     )
+    add_explanation_arguments(verify_parser)
     return parser
 
 
@@ -122,8 +128,13 @@ def main(argv: list[str] | None = None) -> int:
         json_text = render_json_report(report)
         md_text = render_markdown_report(report)
 
+        extra_stdout = ""
+        grounded = True
         try:
-            _write_outputs(args, json_text, md_text)
+            if explanation_requested(args):
+                extra_stdout, grounded = write_explanation_outputs(args, report, json_text, md_text)
+            else:
+                _write_outputs(args, json_text, md_text)
         except UnsafeOutputPathError as exc:
             sys.stderr.write(f"gk-guardian: {exc}\n")
             return 1
@@ -133,7 +144,13 @@ def main(argv: list[str] | None = None) -> int:
         else:
             sys.stdout.write(md_text)
 
-        return _exit_code_for_verdict(report.verdict)
+        if extra_stdout:
+            sys.stdout.write(extra_stdout)
+
+        exit_code = _exit_code_for_verdict(report.verdict)
+        if not grounded and exit_code == 0:
+            return 1
+        return exit_code
 
     parser.error(f"Unknown command: {args.command}")
     return 1
