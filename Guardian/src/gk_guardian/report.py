@@ -62,6 +62,23 @@ def render_markdown_report(report: GuardianReport) -> str:
             f"{len(report.human_review)} human review item(s)"
         ),
         "",
+        "## Assessment Summary",
+        "",
+        "| Dimension | Status | Assessment |",
+        "| --- | --- | --- |",
+        (
+            f"| `evidence_integrity` | **{report.assessment.evidence_integrity.status}** | "
+            f"{report.assessment.evidence_integrity.summary} |"
+        ),
+        (
+            f"| `numerical_consistency` | **{report.assessment.numerical_consistency.status}** | "
+            f"{report.assessment.numerical_consistency.summary} |"
+        ),
+        (
+            f"| `evidence_completeness` | **{report.assessment.evidence_completeness.status}** | "
+            f"{report.assessment.evidence_completeness.summary} |"
+        ),
+        "",
         "## Evidence Classification (Simulated vs Physical Measurement)",
         "",
         f"- **Classification:** `{report.evidence_classification.classification}`",
@@ -259,9 +276,19 @@ def check_output_path_safety(
     policy_path: str | Path | None = None,
     other_output_path: str | Path | None = None,
     label: str = "output",
+    metadata_path: str | Path | None = None,
 ) -> None:
     """Refuse output paths that resolve onto the input report, policy file, evidence files, or the artifacts directory."""
     target = _resolved(output_path)
+    if metadata_path is not None:
+        _check_metadata_safety(
+            target,
+            output_path=output_path,
+            metadata_path=metadata_path,
+            input_path=input_path,
+            artifacts_dir=artifacts_dir,
+            label=label,
+        )
     input_resolved = _resolved(input_path)
     if target == input_resolved or _same_existing_file(target, input_resolved):
         raise UnsafeOutputPathError(
@@ -297,6 +324,33 @@ def check_output_path_safety(
             )
 
 
+def _check_metadata_safety(
+    target: Path,
+    *,
+    output_path: str | Path,
+    metadata_path: str | Path,
+    input_path: str | Path,
+    artifacts_dir: str | Path | None,
+    label: str,
+) -> None:
+    metadata_resolved = _resolved(metadata_path)
+    if target == metadata_resolved or _same_existing_file(target, metadata_resolved):
+        raise UnsafeOutputPathError(
+            f"Refusing to write {label} '{output_path}': it resolves to the metadata file "
+            f"'{metadata_path}'."
+        )
+    protected = collect_protected_evidence_paths(metadata_path, artifacts_dir=artifacts_dir)
+    # Artifact paths are also commonly resolved relative to the report directory.
+    report_dir = _resolved(input_path).parent
+    protected.extend(collect_protected_evidence_paths(metadata_path, artifacts_dir=report_dir))
+    for evidence in protected:
+        if target == evidence or _same_existing_file(target, evidence):
+            raise UnsafeOutputPathError(
+                f"Refusing to write {label} '{output_path}': it resolves to evidence file "
+                f"'{evidence}' declared by metadata file '{metadata_path}'."
+            )
+
+
 def write_report_output(
     output_path: str | Path,
     text: str,
@@ -306,6 +360,7 @@ def write_report_output(
     policy_path: str | Path | None = None,
     other_output_path: str | Path | None = None,
     label: str = "output",
+    metadata_path: str | Path | None = None,
 ) -> None:
     """Write a report only after the output path passes the read-only overwrite guard."""
     check_output_path_safety(
@@ -315,6 +370,7 @@ def write_report_output(
         policy_path=policy_path,
         other_output_path=other_output_path,
         label=label,
+        metadata_path=metadata_path,
     )
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -326,5 +382,6 @@ def write_report_output(
         policy_path=policy_path,
         other_output_path=other_output_path,
         label=label,
+        metadata_path=metadata_path,
     )
     out_path.write_text(text, encoding="utf-8")

@@ -44,6 +44,7 @@ KNOWN_POLICY_KEYS = frozenset(
         "required_artifact_paths",
         "require_complete_directory_coverage",
         "requirements",
+        "optional_provenance_fields",
     }
 )
 
@@ -102,6 +103,7 @@ class EvidencePolicy:
     unknown_requirements: tuple[UnknownPolicyRequirement, ...] = field(default_factory=tuple)
     parse_errors: tuple[str, ...] = field(default_factory=tuple)
     source_path: str | None = None
+    optional_provenance_fields: tuple[str, ...] = ()
 
 
 def _normalize_policy_rel_path(raw: str) -> str | None:
@@ -370,6 +372,9 @@ def parse_evidence_policy(
         require_dir_cov = dir_cov_raw
 
     _parse_custom_requirements(data.get("requirements"), errors, unknown)
+    optional_provenance = _parse_optional_provenance(
+        data, canonical_prov_fields, errors, unknown
+    )
 
     return EvidencePolicy(
         policy_version=policy_version,
@@ -384,7 +389,38 @@ def parse_evidence_policy(
         unknown_requirements=tuple(unknown),
         parse_errors=tuple(errors),
         source_path=source_path,
+        optional_provenance_fields=tuple(optional_provenance),
     )
+
+
+def _parse_optional_provenance(
+    data: Mapping[str, Any],
+    required: list[str],
+    errors: list[str],
+    unknown: list[UnknownPolicyRequirement],
+) -> list[str]:
+    """Parse provenance fields the auditor explicitly declares unnecessary (for example, offline runs)."""
+    optional: list[str] = []
+    for field_name in _parse_string_list(data, "optional_provenance_fields", errors):
+        canonical = PROVENANCE_FIELD_ALIASES.get(field_name)
+        if canonical is None:
+            unknown.append(
+                UnknownPolicyRequirement(
+                    key=f"optional_provenance_fields.{field_name}",
+                    reason=(
+                        f"Unrecognized optional provenance field '{field_name}' cannot be "
+                        "verified by Guardian core and remains unverified."
+                    ),
+                    raw_value=field_name,
+                )
+            )
+        elif canonical in required:
+            errors.append(
+                f"Policy field '{canonical}' cannot be both required and optional."
+            )
+        elif canonical not in optional:
+            optional.append(canonical)
+    return optional
 
 
 def load_evidence_policy(policy_path: str | Path) -> EvidencePolicy:

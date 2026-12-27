@@ -1,4 +1,4 @@
-"""Command-line interface for GK Guardian Phase 1."""
+"""Command-line interface for GK Guardian."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gk-guardian",
         description=(
-            "GK Guardian Phase 1 — Independent, read-only, offline verification "
+            "GK Guardian — Independent, read-only, offline verification "
             "and evidence auditing for engineering simulation and measurement reports."
         ),
     )
@@ -38,11 +38,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     verify_parser = subparsers.add_parser(
         "verify",
-        help="Independently verify a benchmark or evidence JSON report.",
+        help="Independently verify a benchmark or evidence JSON or CSV report.",
     )
     verify_parser.add_argument(
         "report_json",
-        help="Path to the JSON report to verify (read-only).",
+        help="Path to the JSON report or .csv report to verify (read-only).",
     )
     verify_parser.add_argument(
         "--artifacts-dir",
@@ -53,6 +53,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--policy",
         default=None,
         help="Optional path to a provider-neutral required-evidence policy JSON file (read-only).",
+    )
+    verify_parser.add_argument(
+        "--metadata",
+        default=None,
+        help="Optional companion metadata/manifest JSON file for a CSV report (read-only).",
     )
     verify_parser.add_argument(
         "--format",
@@ -73,6 +78,36 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _write_outputs(args: argparse.Namespace, json_text: str, md_text: str) -> None:
+    outputs = [
+        (args.json_out, json_text, args.md_out, "--json-out"),
+        (args.md_out, md_text, args.json_out, "--md-out"),
+    ]
+    for output, _, other, label in outputs:
+        if output:
+            check_output_path_safety(
+                output,
+                input_path=args.report_json,
+                artifacts_dir=args.artifacts_dir,
+                policy_path=args.policy,
+                other_output_path=other,
+                label=label,
+                metadata_path=args.metadata,
+            )
+    for output, text, other, label in outputs:
+        if output:
+            write_report_output(
+                output,
+                text,
+                input_path=args.report_json,
+                artifacts_dir=args.artifacts_dir,
+                policy_path=args.policy,
+                other_output_path=other,
+                label=label,
+                metadata_path=args.metadata,
+            )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -82,49 +117,13 @@ def main(argv: list[str] | None = None) -> int:
             args.report_json,
             artifacts_dir=args.artifacts_dir,
             policy_path=args.policy,
+            metadata_path=args.metadata,
         )
         json_text = render_json_report(report)
         md_text = render_markdown_report(report)
 
         try:
-            if args.json_out:
-                check_output_path_safety(
-                    args.json_out,
-                    input_path=args.report_json,
-                    artifacts_dir=args.artifacts_dir,
-                    policy_path=args.policy,
-                    other_output_path=args.md_out,
-                    label="--json-out",
-                )
-            if args.md_out:
-                check_output_path_safety(
-                    args.md_out,
-                    input_path=args.report_json,
-                    artifacts_dir=args.artifacts_dir,
-                    policy_path=args.policy,
-                    other_output_path=args.json_out,
-                    label="--md-out",
-                )
-            if args.json_out:
-                write_report_output(
-                    args.json_out,
-                    json_text,
-                    input_path=args.report_json,
-                    artifacts_dir=args.artifacts_dir,
-                    policy_path=args.policy,
-                    other_output_path=args.md_out,
-                    label="--json-out",
-                )
-            if args.md_out:
-                write_report_output(
-                    args.md_out,
-                    md_text,
-                    input_path=args.report_json,
-                    artifacts_dir=args.artifacts_dir,
-                    policy_path=args.policy,
-                    other_output_path=args.json_out,
-                    label="--md-out",
-                )
+            _write_outputs(args, json_text, md_text)
         except UnsafeOutputPathError as exc:
             sys.stderr.write(f"gk-guardian: {exc}\n")
             return 1

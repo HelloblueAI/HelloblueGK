@@ -1,0 +1,4 @@
+benchmark,metric,unit,measured,analytical,relative_error,tolerance,claimed_ok,solver,solver_version,evidence_type
+simply_supported_steel_beam,midspan_deflection_mm,mm,1.5999999999999828,1.5999999999999994,1.0408340855860846e-14,0.005,true,fea-structural-py,910b12672903,simulated
+simply_supported_steel_beam,max_bending_stress_mpa,MPa,23.999999999999687,23.999999999999993,1.2730557349035132e-14,0.005,true,fea-structural-py,910b12672903,simulated
+simply_supported_steel_beam,support_reaction_kn,kN,9.99999999999965,10.0,3.499422973618493e-14,0.005,true,fea-structural-py,910b12672903,simulated

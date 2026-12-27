@@ -1,0 +1,22 @@
+Simply supported structural steel beam - civilian structural demonstration
+
+Material: ASTM A36 structural steel (linear elastic, small deflection)
+Span L: 4.0 m
+Midspan downward point load P: 20000 N
+Young's modulus E: 200 GPa
+Rectangular cross-section: width b = 0.125 m, depth h = 0.200 m
+Second moment of area I = b*h^3/12 = 8.33333333333e-05 m^4
+Distance from neutral axis to outer fibre c = h/2 = 0.100 m
+Boundary conditions: vertical displacement fixed at x = 0 and x = L; rotations free.
+Discretization: 8 equal two-node Euler-Bernoulli beam elements.
+
+External solver: hskhalsa1990/fea-structural-py, fea_core.Beam
+Source: https://github.com/hskhalsa1990/fea-structural-py/tree/910b12672903aabd9dd58ee7fcf6f1f0d06d7571
+Solver source SHA-256: 6ee137887002b332c06f46f2904dbf48a001da049b75dffa7f889107bc6ae1d5
+
+Analytical references:
+  midspan deflection = P*L^3/(48*E*I)
+  midspan bending stress = (P*L/4)*c/I
+  left support reaction = P/2
+
+This specification describes a numerical simulation, not a physical load test.

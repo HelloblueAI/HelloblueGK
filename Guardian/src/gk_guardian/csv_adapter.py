@@ -1,0 +1,405 @@
+"""Strict provider-neutral CSV engineering report adapter (format version 1.0.0).
+
+Converts a CSV table and an optional metadata sidecar into the canonical payload
+accepted by gk_guardian.adapters.normalize_input. No missing value or
+provenance field is invented.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import math
+from pathlib import Path
+import re
+from typing import Any
+
+from .adapters import normalize_input
+from .checks import verify_benchmark
+from .models import Finding
+
+CSV_FORMAT_VERSION = "1.0.0"
+
+REQUIRED_COLUMNS = ("benchmark", "metric", "unit", "measured", "analytical", "tolerance")
+OPTIONAL_COLUMNS = (
+    "relative_error",
+    "claimed_ok",
+    "solver",
+    "solver_version",
+    "evidence_type",
+)
+ALLOWED_COLUMNS = frozenset(REQUIRED_COLUMNS + OPTIONAL_COLUMNS)
+CONSISTENCY_COLUMNS = ("solver", "solver_version", "evidence_type")
+
+METADATA_OBJECT_FIELDS = ("git", "ci", "environment")
+METADATA_FIELDS = frozenset(
+    {
+        "schema_version",
+        "generated_at_utc",
+        "git",
+        "ci",
+        "environment",
+        "artifacts",
+        "evidence_type",
+        "description",
+        "source",
+    }
+)
+
+_NUMBER_RE = re.compile(
+    r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+)
+
+_EVIDENCE_ALIASES = {
+    "simulated": "simulated",
+    "simulation": "simulated",
+    "numerical": "simulated",
+    "fea": "simulated",
+    "cfd": "simulated",
+    "physical": "physical_measurement",
+    "physical_measurement": "physical_measurement",
+    "experimental": "physical_measurement",
+    "hardware": "physical_measurement",
+    "test_stand": "physical_measurement",
+    "hybrid": "hybrid",
+}
+
+
+class ExternalInputError(ValueError):
+    """A rejected CSV report or metadata sidecar."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _fail(code: str, message: str) -> ExternalInputError:
+    return ExternalInputError(code, message)
+
+
+def _parse_number(value: str, column: str, line: int) -> float:
+    if not _NUMBER_RE.fullmatch(value):
+        raise _fail(
+            "INVALID_CSV_NUMBER",
+            f"CSV line {line}: column '{column}' must be a finite number, got {value!r}.",
+        )
+    number = float(value)
+    if not math.isfinite(number):
+        raise _fail(
+            "INVALID_CSV_NUMBER",
+            f"CSV line {line}: column '{column}' must be a finite number, got {value!r}.",
+        )
+    return number
+
+
+def _parse_bool(value: str, line: int) -> bool:
+    lowered = value.lower()
+    if lowered == "true":
+        return True
+    if lowered == "false":
+        return False
+    raise _fail(
+        "INVALID_CSV_BOOLEAN",
+        f"CSV line {line}: 'claimed_ok' must be true or false, got {value!r}.",
+    )
+
+
+def _check_header(header: list[str]) -> list[str]:
+    names = [name.strip() for name in header]
+    if len(set(names)) != len(names):
+        raise _fail("INVALID_CSV_HEADER", "CSV header contains duplicate column names.")
+    missing = [name for name in REQUIRED_COLUMNS if name not in names]
+    if missing:
+        raise _fail(
+            "INVALID_CSV_HEADER",
+            "CSV header is missing required column(s): " + ", ".join(missing) + ".",
+        )
+    unknown = [name for name in names if name not in ALLOWED_COLUMNS]
+    if unknown:
+        raise _fail(
+            "INVALID_CSV_HEADER",
+            "CSV header contains unsupported column(s): "
+            + ", ".join(repr(n) for n in unknown)
+            + ".",
+        )
+    return names
+
+
+def _read_rows(text: str) -> list[tuple[int, dict[str, str]]]:
+    if chr(0) in text:
+        raise _fail("CORRUPTED_CSV", "CSV input contains NUL characters.")
+    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+    rows: list[tuple[int, dict[str, str]]] = []
+    try:
+        first = next(reader, None)
+        if first is None:
+            raise _fail("EMPTY_CSV", "CSV input is empty.")
+        header = _check_header(first)
+        for record in reader:
+            line = reader.line_num
+            if len(record) != len(header):
+                raise _fail(
+                    "MALFORMED_CSV_ROW",
+                    f"CSV line {line}: expected {len(header)} columns, got {len(record)}.",
+                )
+            rows.append(
+                (line, {name: value.strip() for name, value in zip(header, record)})
+            )
+    except csv.Error as exc:
+        raise _fail("CORRUPTED_CSV", f"Malformed CSV near line {reader.line_num}: {exc}.") from exc
+    if not rows:
+        raise _fail("EMPTY_CSV", "CSV input contains a header but no metric rows.")
+    return rows
+
+
+def _new_benchmark(row: dict[str, str]) -> dict[str, Any]:
+    bench: dict[str, Any] = {
+        "measured": {},
+        "analytical": {},
+        "relative_error": {},
+        "tolerance": {},
+        "units": {},
+    }
+    for column in CONSISTENCY_COLUMNS:
+        if row.get(column):
+            bench[column] = row[column]
+    return bench
+
+
+def _check_consistency(
+    name: str,
+    first: dict[str, str],
+    row: dict[str, str],
+    line: int,
+) -> None:
+    for column in CONSISTENCY_COLUMNS:
+        if first.get(column, "") != row.get(column, ""):
+            raise _fail(
+                "CONFLICTING_CSV_METADATA",
+                f"CSV line {line}: benchmark '{name}' has conflicting '{column}' values "
+                f"({first.get(column, '')!r} vs {row.get(column, '')!r}).",
+            )
+
+
+def _add_metric(bench: dict[str, Any], row: dict[str, str], line: int) -> None:
+    metric = row["metric"]
+    if metric in bench["measured"]:
+        raise _fail(
+            "DUPLICATE_CSV_METRIC",
+            f"CSV line {line}: duplicate (benchmark, metric) row "
+            f"({row['benchmark']!r}, {metric!r}).",
+        )
+    for column in ("measured", "analytical", "tolerance"):
+        bench[column][metric] = _parse_number(row[column], column, line)
+    if row.get("relative_error"):
+        error = _parse_number(row["relative_error"], "relative_error", line)
+        if error < 0:
+            raise _fail(
+                "INVALID_CSV_NUMBER",
+                f"CSV line {line}: 'relative_error' must be non-negative, got {error!r}.",
+            )
+        bench["relative_error"][metric] = error
+    bench["units"][metric] = row["unit"]
+
+
+def _check_required_cells(row: dict[str, str], line: int) -> None:
+    for column in ("benchmark", "metric"):
+        if not row[column]:
+            raise _fail("MALFORMED_CSV_ROW", f"CSV line {line}: '{column}' must not be blank.")
+    if not row["unit"]:
+        raise _fail(
+            "MISSING_CSV_UNIT",
+            f"CSV line {line}: metric '{row['metric']}' has no explicit unit.",
+        )
+
+
+def _check_mixed_claims(
+    name: str,
+    bench: dict[str, Any],
+    metric_claims: dict[str, bool | None],
+) -> list[Finding]:
+    findings: list[Finding] = []
+    for metric, claim in metric_claims.items():
+        single: dict[str, Any] = {"benchmark": name, "ok": claim}
+        for key in ("measured", "analytical", "relative_error", "tolerance", "units"):
+            if metric in bench[key]:
+                single[key] = {metric: bench[key][metric]}
+        normalized = normalize_input(single)
+        _, metric_findings = verify_benchmark(normalized.benchmarks[0])
+        for finding in metric_findings:
+            if finding.code in ("CONTRADICTORY_OK_TRUE", "CONTRADICTORY_OK_FALSE"):
+                findings.append(
+                    Finding(
+                        code=finding.code,
+                        category="failed",
+                        subject=f"{name}.{metric}",
+                        message=(
+                            f"CSV metric '{metric}' claimed_ok={str(claim).lower()}: "
+                            f"{finding.message}"
+                        ),
+                    )
+                )
+    return findings
+
+
+def _apply_claims(
+    benchmarks: dict[str, dict[str, Any]],
+    claims: dict[str, dict[str, bool | None]],
+) -> list[Finding]:
+    """Map per-metric claims onto canonical benchmark claims and check mixed claims."""
+    findings: list[Finding] = []
+    for name, metric_claims in claims.items():
+        values = list(metric_claims.values())
+        if all(value is None for value in values):
+            continue
+        if any(value is None for value in values):
+            raise _fail(
+                "CONFLICTING_CSV_METADATA",
+                f"Benchmark '{name}' declares 'claimed_ok' for some metrics but not others.",
+            )
+        bench = benchmarks[name]
+        bench["ok"] = all(value is True for value in values)
+        if len(set(values)) > 1:
+            findings.extend(_check_mixed_claims(name, bench, metric_claims))
+    return findings
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise _fail("CORRUPTED_METADATA", f"Metadata JSON contains duplicate key {key!r}.")
+        result[key] = value
+    return result
+
+
+def _reject_constant(value: str) -> Any:
+    raise _fail("CORRUPTED_METADATA", f"Metadata JSON contains non-finite number {value}.")
+
+
+def _validate_metadata(data: Any) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise _fail("CORRUPTED_METADATA", "Metadata JSON root must be an object.")
+    unknown = sorted(str(key) for key in set(data) - METADATA_FIELDS)
+    if unknown:
+        raise _fail(
+            "INVALID_METADATA",
+            "Metadata JSON contains unsupported field(s): " + ", ".join(unknown) + ".",
+        )
+    for key in METADATA_OBJECT_FIELDS:
+        if key in data and not isinstance(data[key], dict):
+            raise _fail("INVALID_METADATA", f"Metadata field '{key}' must be an object.")
+    for key in ("generated_at_utc", "evidence_type", "description", "source"):
+        if key in data and not isinstance(data[key], str):
+            raise _fail("INVALID_METADATA", f"Metadata field '{key}' must be a string.")
+    if "schema_version" in data and data["schema_version"] != CSV_FORMAT_VERSION:
+        raise _fail(
+            "INVALID_METADATA",
+            f"Unsupported metadata schema_version {data['schema_version']!r}; "
+            f"expected {CSV_FORMAT_VERSION!r}.",
+        )
+    return dict(data)
+
+
+def load_metadata(metadata_path: str | Path) -> dict[str, Any]:
+    """Read and validate a companion metadata/manifest JSON file."""
+    try:
+        text = Path(metadata_path).read_text(encoding="utf-8-sig")
+        data = json.loads(
+            text,
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_constant,
+        )
+    except ExternalInputError:
+        raise
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
+        raise _fail(
+            "CORRUPTED_METADATA",
+            f"Failed to read metadata JSON '{metadata_path}': {exc}",
+        ) from exc
+    return _validate_metadata(data)
+
+
+def _canonical_evidence(value: str) -> str:
+    lowered = value.strip().lower()
+    return _EVIDENCE_ALIASES.get(lowered, lowered)
+
+
+def _apply_evidence_types(
+    payload: dict[str, Any],
+    benchmarks: dict[str, dict[str, Any]],
+) -> list[Finding]:
+    declared = sorted(
+        {str(b["evidence_type"]) for b in benchmarks.values() if "evidence_type" in b}
+    )
+    canonical = {_canonical_evidence(value) for value in declared}
+    sidecar = payload.get("evidence_type", "").strip()
+
+    if sidecar:
+        side = _canonical_evidence(sidecar)
+        for value in sorted(canonical):
+            if value != side and side != "hybrid":
+                raise _fail(
+                    "CONFLICTING_CSV_METADATA",
+                    f"Metadata evidence_type {sidecar!r} conflicts with CSV "
+                    f"evidence_type {value!r}.",
+                )
+        return []
+
+    if len(canonical) == 1:
+        payload["evidence_type"] = declared[0]
+    elif len(canonical) > 1:
+        if not canonical <= {"simulated", "physical_measurement", "hybrid"}:
+            raise _fail(
+                "CONFLICTING_CSV_METADATA",
+                "CSV declares conflicting or unrecognized evidence types across benchmarks.",
+            )
+        payload["evidence_type"] = "hybrid"
+
+    findings: list[Finding] = []
+    if declared:
+        for name, bench in benchmarks.items():
+            if "evidence_type" not in bench:
+                findings.append(
+                    Finding(
+                        code="MISSING_EVIDENCE_TYPE",
+                        category="missing",
+                        subject=f"{name}.evidence_type",
+                        message=f"CSV benchmark '{name}' does not declare 'evidence_type'.",
+                    )
+                )
+    return findings
+
+
+def parse_csv_report(
+    text: str,
+    *,
+    metadata: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], list[Finding]]:
+    """Parse CSV text into a canonical Guardian payload plus any per-row findings."""
+    rows = _read_rows(text.removeprefix(chr(0xFEFF)))
+    benchmarks: dict[str, dict[str, Any]] = {}
+    first_rows: dict[str, dict[str, str]] = {}
+    claims: dict[str, dict[str, bool | None]] = {}
+
+    for line, row in rows:
+        _check_required_cells(row, line)
+        name = row["benchmark"]
+        if name not in benchmarks:
+            benchmarks[name] = _new_benchmark(row)
+            first_rows[name] = row
+            claims[name] = {}
+        else:
+            _check_consistency(name, first_rows[name], row, line)
+        _add_metric(benchmarks[name], row, line)
+        claim = row.get("claimed_ok", "")
+        claims[name][row["metric"]] = _parse_bool(claim, line) if claim else None
+
+    findings = _apply_claims(benchmarks, claims)
+    payload: dict[str, Any] = {}
+    if metadata is not None:
+        payload.update(_validate_metadata(metadata))
+    payload["benchmarks"] = benchmarks
+    findings.extend(_apply_evidence_types(payload, benchmarks))
+    return payload, findings

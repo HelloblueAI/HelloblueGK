@@ -9,6 +9,14 @@
 - **Independent Numerical Verification:** `PASS`
 - **Findings Summary:** 4 passed, 0 failed, 8 missing, 3 human review item(s)
 
+## Assessment Summary
+
+| Dimension | Status | Assessment |
+| --- | --- | --- |
+| `evidence_integrity` | **UNVERIFIED** | Some evidence files have not been verified against SHA-256 hashes. |
+| `numerical_consistency` | **PASSED** | Independently recomputed 1 metric(s); values, units, tolerances, and claims are consistent. |
+| `evidence_completeness` | **UNVERIFIED** | NO_REQUIRED_EVIDENCE_POLICY: no required-evidence policy was supplied; completeness cannot be established. |
+
 ## Evidence Classification (Simulated vs Physical Measurement)
 
 - **Classification:** `simulated`
