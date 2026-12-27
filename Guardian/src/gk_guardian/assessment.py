@@ -282,6 +282,9 @@ def assess(
     )
     completeness_gaps.extend(_problems(policy_findings))
     completeness_gaps.extend(_problems(extra_completeness))
+    completeness_gaps.extend(
+        f for f in extra_completeness if f.code == "MESH_CONVERGENCE_REVIEW_REQUIRED"
+    )
 
     return AssessmentSummary(
         evidence_integrity=_integrity(artifacts, integrity_findings),

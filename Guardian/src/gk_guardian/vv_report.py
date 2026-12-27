@@ -14,18 +14,20 @@ def _code(value: object) -> str:
 def _mesh_lines(report: GuardianReport) -> list[str]:
     lines: list[str] = []
     mesh = [
-        f for f in report.passed + report.failed + report.missing
+        f for f in report.passed + report.failed + report.missing + report.human_review
         if f.code in (
             "MESH_METADATA_PRESENT",
             "MESH_CONVERGENCE_RECORDED",
             "MESH_STUDY_FAILED",
+            "MESH_CONVERGENCE_REVIEW_REQUIRED",
         )
     ]
     if mesh:
         lines.extend(["### Mesh Metadata and Mesh Convergence", ""])
         for f in mesh:
             lines.append(f"- **{_code(f.code)}** ({_code(f.subject)}): {markdown_text(f.message)}")
-        if not any(f.code in ("MESH_CONVERGENCE_RECORDED", "MESH_STUDY_FAILED") for f in mesh):
+        if not any(f.code in ("MESH_CONVERGENCE_RECORDED", "MESH_STUDY_FAILED", "MESH_CONVERGENCE_REVIEW_REQUIRED")
+            for f in mesh):
             lines.append(
                 "- **Mesh convergence:** not recorded. The presence of mesh metadata "
                 "does not demonstrate mesh convergence."

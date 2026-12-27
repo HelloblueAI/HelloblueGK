@@ -150,6 +150,9 @@ mesh metadata, and physical calibration and uncertainty metadata.
 `require_mesh_metadata` checks only that mesh or discretization metadata is
 present; it does not demonstrate mesh convergence. Recorded mesh studies are
 reported separately, and Guardian does not independently rerun them.
+An explicitly recorded mesh-study failure fails verification. Numerical
+refinement patterns alone request engineering review and leave the result
+incomplete, without a fixed numerical failure threshold.
 
 Each benchmark's evidence type must agree with the report, and hybrid reports
 must include both simulated and physical evidence. Physical measurements can be

@@ -431,7 +431,9 @@ def _verify_report_data(
     )
     if failed:
         verdict = VERDICT_FAILED
-    elif missing or not auditor_controlled:
+    elif missing or not auditor_controlled or any(
+        f.code == "MESH_CONVERGENCE_REVIEW_REQUIRED" for f in human_review
+    ):
         verdict = VERDICT_INCOMPLETE
     else:
         verdict = VERDICT_VERIFIED

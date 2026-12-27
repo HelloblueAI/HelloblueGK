@@ -83,6 +83,7 @@ _FAILURE_PHRASES = (
     "not monotonic",
     "not independent",
 )
+MESH_REVIEW_CODE = "MESH_CONVERGENCE_REVIEW_REQUIRED"
 _SUCCESS = frozenset({"converged", "passed", "pass", "success", "successful", "mesh independent"})
 
 _COUNTS = (
@@ -183,16 +184,22 @@ def _value_problem(values: list[float]) -> str | None:
     tol = _tolerance(values)
     if len(values) == 2:
         first, second = float(values[0]), float(values[1])
-        reference = max(abs(first), abs(second))
-        if changes[0] > tol and changes[0] >= 0.5 * reference:
+        if changes[0] > tol:
             return (
-                f"two refinement values change substantially ({first:g} -> {second:g}), "
-                "indicating divergence"
+                f"solution changes between two refinement levels ({first:g} -> {second:g}); "
+                "two levels do not establish convergence"
             )
         return None
     for previous, current in zip(changes, changes[1:]):
         if current > previous + tol:
-            return "successive changes between refined meshes increase, indicating divergence"
+            return "successive changes between refined meshes increase"
+    directions = [
+        1 if float(b) > float(a) else -1
+        for a, b in zip(values, values[1:])
+        if abs(float(b) - float(a)) > tol
+    ]
+    if any(a != b for a, b in zip(directions, directions[1:])):
+        return "solution changes direction between refined meshes"
     return None
 
 
@@ -247,7 +254,7 @@ def _parallel_rows(record: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def _mapping_problems(record: Mapping[str, Any]) -> list[str]:
-    out = _record_problems(record)
+    out: list[str] = []
     parallel = _parallel_rows(record)
     if parallel:
         out.extend(_rows_problems(parallel))
@@ -261,8 +268,9 @@ def _mapping_problems(record: Mapping[str, Any]) -> list[str]:
     return out
 
 
-def _study_problems(value: Any) -> list[str]:
+def _study_problems(value: Any, numerical: list[str] | None = None) -> list[str]:
     out: list[str] = []
+    numeric = numerical if numerical is not None else []
     stack: list[Any] = [value]
     seen: set[int] = set()
     while stack:
@@ -277,10 +285,14 @@ def _study_problems(value: Any) -> list[str]:
                 continue
             seen.add(id(current))
             if isinstance(current, list):
-                out.extend(_rows_problems(current))
+                if current and all(isinstance(r, str) for r in current):
+                    out.extend(_rows_problems(current))
+                else:
+                    numeric.extend(_rows_problems(current))
                 stack.extend(r for r in current if isinstance(r, (Mapping, list)))
             else:
-                out.extend(_mapping_problems(current))
+                out.extend(_record_problems(current))
+                numeric.extend(_mapping_problems(current))
                 stack.extend(_children(current))
     return list(dict.fromkeys(out))
 
@@ -294,7 +306,10 @@ def _children(record: Mapping[str, Any]) -> list[Any]:
     return out
 
 
-def _root_problems(record: Mapping[str, Any]) -> list[tuple[str, list[str]]]:
+def _root_problems(
+    record: Mapping[str, Any],
+    numerical: list[tuple[str, list[str]]] | None = None,
+) -> list[tuple[str, list[str]]]:
     out: list[tuple[str, list[str]]] = []
     for key in ROOT_FLAGS:
         if key in record:
@@ -310,9 +325,12 @@ def _root_problems(record: Mapping[str, Any]) -> list[tuple[str, list[str]]]:
             out.append((key, problems))
     for key in STUDY_KEYS:
         if key in record:
-            problems = _study_problems(record[key])
+            numeric: list[str] = []
+            problems = _study_problems(record[key], numeric)
             if problems:
                 out.append((key, problems))
+            if numeric and numerical is not None:
+                numerical.append((key, list(dict.fromkeys(numeric))))
     return out
 
 
@@ -337,7 +355,9 @@ def _walk(payload: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
     return out
 
 
-def _container_problems(record: Mapping[str, Any]) -> list[tuple[str, list[str]]]:
+def _container_problems(
+    record: Mapping[str, Any], numerical: list[tuple[str, list[str]]]
+) -> list[tuple[str, list[str]]]:
     out: list[tuple[str, list[str]]] = []
     for key in MESH_CONTAINERS:
         child = record.get(key)
@@ -345,7 +365,10 @@ def _container_problems(record: Mapping[str, Any]) -> list[tuple[str, list[str]]
             problems = _record_problems(child)
             convergence = child.get("convergence")
             if isinstance(convergence, Mapping):
-                problems.extend(_study_problems(convergence))
+                numeric: list[str] = []
+                problems.extend(_study_problems(convergence, numeric))
+                if numeric:
+                    numerical.append((key, list(dict.fromkeys(numeric))))
             if problems:
                 out.append((key, problems))
     return out
@@ -370,11 +393,28 @@ def _recorded_success(record: Mapping[str, Any]) -> bool:
 
 
 def check_mesh_studies(payload: Mapping[str, Any]) -> list[Finding]:
-    """Fail on any recorded failed, diverging, or non-converged mesh study."""
+    """Fail explicit mesh-study failures and request review for numerical patterns."""
     out: list[Finding] = []
     successes: list[str] = []
     for path, record in _walk(payload):
-        for key, problems in _root_problems(record) + _container_problems(record):
+        numerical: list[tuple[str, list[str]]] = []
+        explicit = _root_problems(record, numerical) + _container_problems(record, numerical)
+        for key, problems in numerical:
+            subject = key if path == "report" else f"{path}.{key}"
+            out.append(
+                Finding(
+                    code=MESH_REVIEW_CODE,
+                    category="human_review",
+                    subject=subject,
+                    message=(
+                        "Mesh convergence is unverified and requires engineering review: "
+                        + "; ".join(problems)
+                        + ". Numerical refinement patterns alone do not establish "
+                        "mesh convergence or mesh-study failure."
+                    ),
+                )
+            )
+        for key, problems in explicit:
             subject = key if path == "report" else f"{path}.{key}"
             out.append(
                 Finding(

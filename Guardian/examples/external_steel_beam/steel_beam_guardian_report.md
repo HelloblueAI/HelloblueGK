@@ -7,9 +7,9 @@
 - **Source Path:** `Guardian/examples/external_steel_beam/steel_beam_results.csv`
 - **Original Claimed `ok`:** `None`
 - **Independent Numerical Verification:** `PASS`
-- **Findings Summary:** 25 passed, 0 failed, 0 missing, 3 human review item(s)
+- **Findings Summary:** 26 passed, 0 failed, 0 missing, 3 human review item(s)
 - **Policy Version:** `1.2.0`
-- **Policy SHA-256:** `379ff0c76823571e262494c67d27c51cdf4f4f239abdb60cf1020979e0eba375`
+- **Policy SHA-256:** `a7b79a4828a51e499439338b30e054853468eb52b6016d9667f1b2c5e174d4cc`
 - **Acceptance Criteria Source:** Auditor policy acceptance criteria (authoritative).
 
 ## Assessment Summary
@@ -81,6 +81,7 @@
 - **[`ARTIFACT_SHA256_VERIFIED`]** (`artifacts.simply_supported_steel_beam.results_table`): Verified artifact 'steel_beam_results.csv' SHA-256 (bf13fe95c631...).
 - **[`ARTIFACT_SHA256_VERIFIED`]** (`artifacts.simply_supported_steel_beam.input_specification`): Verified artifact 'steel_beam_spec.txt' SHA-256 (91a403827c8d...).
 - **[`SPEC_TRACEABILITY_VERIFIED`]** (`traceability`): Verified case_id, revision, load_case_id, and spec_sha256 against the verified specification.
+- **[`EXPECTED_SPEC_SHA256_VERIFIED`]** (`simply_supported_steel_beam.expected_spec_sha256`): Specification for benchmark 'simply_supported_steel_beam' matches the auditor policy expected_spec_sha256.
 - **[`POLICY_EVIDENCE_TYPE_SATISFIED`]** (`policy.evidence_type`): Evidence classification 'simulated' satisfies policy required_evidence_types (simulated).
 - **[`POLICY_PROVENANCE_SATISFIED`]** (`policy.provenance.git.commit_sha`): Required provenance field 'git.commit_sha' is present and verified.
 - **[`POLICY_PROVENANCE_SATISFIED`]** (`policy.provenance.timestamp`): Required provenance field 'timestamp' is present and verified.

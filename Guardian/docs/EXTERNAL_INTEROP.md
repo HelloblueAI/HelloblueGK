@@ -361,11 +361,14 @@ study and Guardian found no recorded failure in it.
 
 Mesh studies can be recorded in `mesh_study`, `mesh_convergence`,
 `mesh_refinement`, and corresponding grid-study fields, at report or benchmark
-level or in the CSV metadata sidecar. Guardian also fails a recorded refinement
-series when successive changes in the solution increase, when recorded errors
-increase, or when a two-level study changes by at least half of the larger
-absolute value. A failed mesh study fails verification even when
+level or in the CSV metadata sidecar. An explicitly recorded failed mesh study fails verification even when
 `require_mesh_metadata` is disabled.
+
+Numerical refinement patterns alone do not cause a failure. Guardian emits
+`MESH_CONVERGENCE_REVIEW_REQUIRED` as a human-review finding and leaves the
+result incomplete when a two-level study changes, when successive changes in
+the solution increase or reverse direction, or when recorded errors increase.
+Guardian applies no fixed percentage threshold to these patterns.
 
 ### Consistent evidence types and physical provenance
 

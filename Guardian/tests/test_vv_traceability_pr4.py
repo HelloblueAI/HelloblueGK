@@ -8,6 +8,7 @@ from dataclasses import replace
 import hashlib
 import io
 import json
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -1103,11 +1104,8 @@ class TestTraceabilityReviewFixes(TraceabilityFixture):
             {"mesh_study": {"status": "diverging"}},
             {"mesh_study": {"status": "non-monotonic"}},
             {"mesh_study": "diverged"},
+            {"mesh_study": ["converged", "diverged"]},
             {"mesh": {"converged": False}},
-            {"mesh_refinement": [{"elements": 8, "value": 1.6}, {"elements": 16, "value": 3.2}]},
-            {"mesh_study": [1.0, 1.2, 1.6, 2.4]},
-            {"mesh_study": {"values": [1.0, 1.1, 1.4]}},
-            {"mesh_refinement": {"errors": [0.1, 0.2, 0.4]}},
             {"mesh_study": {"levels": [{"status": "converged"}, {"status": "failed"}]}},
             {"mesh_study": {"converged": True, "status": "diverged"}},
             {"mesh_converged": "false"},
@@ -1164,6 +1162,99 @@ class TestTraceabilityReviewFixes(TraceabilityFixture):
                         finally:
                             for key in case:
                                 del target[key]
+
+    def test_explicit_mesh_failure_with_numerical_jump_fails(self) -> None:
+        for fmt in FORMATS:
+            for scope in ("report", "benchmark"):
+                for status in ("failed", "diverged", "not_converged"):
+                    with self.subTest(fmt=fmt, scope=scope, status=status):
+                        target = self.payload if scope == "report" else self.bench["details"]
+                        target["mesh_study"] = {"status": status, "values": [1.6, 3.2]}
+                        try:
+                            report = self.verify(fmt)
+                            self.assert_blocked(report, "MESH_STUDY_FAILED", FAILED)
+                            self.assertIn("MESH_STUDY_FAILED", render_markdown_report(report))
+                        finally:
+                            del target["mesh_study"]
+
+    def test_numerical_mesh_patterns_require_review_without_failing(self) -> None:
+        cases = (
+            {"mesh_refinement": [{"elements": 8, "value": 1.6}, {"elements": 16, "value": 3.2}]},
+            {"mesh_study": [1.6, 1.7]},
+            {"mesh_study": [1.0, 1.2, 1.6, 2.4]},
+            {"mesh_study": {"values": [1.0, 1.1, 1.4]}},
+            {"mesh_study": {"values": [1.0, 1.4, 1.2, 1.3]}},
+            {"mesh_refinement": {"errors": [0.1, 0.2, 0.4]}},
+            {"mesh": {"convergence": {"values": [1.6, 3.2]}}},
+            {"mesh_study": {"converged": True, "values": [1.6, 3.2]}},
+        )
+        for fmt in FORMATS:
+            for scope in ("report", "benchmark"):
+                for case in cases:
+                    with self.subTest(fmt=fmt, scope=scope, case=case):
+                        target = self.payload if scope == "report" else self.bench["details"]
+                        target.update(copy.deepcopy(case))
+                        try:
+                            report = self.verify(fmt)
+                            self.assertEqual(report.verdict, INCOMPLETE)
+                            self.assertEqual(report.failed, [])
+                            self.assertNotIn("MESH_STUDY_FAILED", self.codes(report))
+                            self.assertIn(
+                                "MESH_CONVERGENCE_REVIEW_REQUIRED",
+                                {f.code for f in report.human_review},
+                            )
+                            self.assertEqual(
+                                report.assessment.evidence_completeness.status, "INCOMPLETE"
+                            )
+                            self.assertNotEqual(
+                                report.assessment.numerical_consistency.status, "FAILED"
+                            )
+                            self.assertNotIn(
+                                "MESH_CONVERGENCE_RECORDED", self.passed_codes(report)
+                            )
+                            self.assertIn(
+                                "MESH_CONVERGENCE_REVIEW_REQUIRED",
+                                render_markdown_report(report),
+                            )
+                        finally:
+                            for key in case:
+                                del target[key]
+
+    def test_steel_beam_demo_policy_pins_specification(self) -> None:
+        source = Path(__file__).resolve().parents[1] / "examples" / "external_steel_beam"
+        directory = self.root / "steel"
+        shutil.copytree(source, directory)
+        policy_path = directory / "steel_beam_policy.json"
+        policy = json.loads(policy_path.read_text(encoding="utf-8"))
+        spec_path = directory / "steel_beam_spec.txt"
+        self.assertEqual(policy["expected_spec_sha256"], digest(spec_path.read_bytes()))
+
+        def verify() -> Any:
+            return verify_report_file(
+                directory / "steel_beam_results.csv",
+                metadata_path=directory / "steel_beam_metadata.json",
+                artifacts_dir=directory,
+                policy_path=policy_path,
+            )
+
+        report = verify()
+        self.assert_verified(report)
+        self.assertIn("EXPECTED_SPEC_SHA256_VERIFIED", self.passed_codes(report))
+
+        changed = spec_path.read_bytes() + b"\nAdditional specification note.\n"
+        spec_path.write_bytes(changed)
+        metadata_path = directory / "steel_beam_metadata.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        new_hash = digest(changed)
+        metadata["traceability"]["spec_sha256"] = new_hash
+        for artifact in metadata["artifacts"]:
+            if artifact["path"] == "steel_beam_spec.txt":
+                artifact["sha256"] = new_hash
+                artifact["size_bytes"] = len(changed)
+        metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+        report = verify()
+        self.assert_blocked(report, "EXPECTED_SPEC_SHA256_MISMATCH", FAILED)
+        self.assertNotIn("SPEC_SHA256_MISMATCH", self.codes(report))
 
     def test_mesh_metadata_presence_does_not_claim_convergence(self) -> None:
         self.bench["details"] = {"mesh": {"element_count": 8, "element_type": "B31"}}
