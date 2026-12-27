@@ -11,6 +11,29 @@ def _code(value: object) -> str:
     return tick + markdown_code(value) + tick
 
 
+def _mesh_lines(report: GuardianReport) -> list[str]:
+    lines: list[str] = []
+    mesh = [
+        f for f in report.passed + report.failed + report.missing
+        if f.code in (
+            "MESH_METADATA_PRESENT",
+            "MESH_CONVERGENCE_RECORDED",
+            "MESH_STUDY_FAILED",
+        )
+    ]
+    if mesh:
+        lines.extend(["### Mesh Metadata and Mesh Convergence", ""])
+        for f in mesh:
+            lines.append(f"- **{_code(f.code)}** ({_code(f.subject)}): {markdown_text(f.message)}")
+        if not any(f.code in ("MESH_CONVERGENCE_RECORDED", "MESH_STUDY_FAILED") for f in mesh):
+            lines.append(
+                "- **Mesh convergence:** not recorded. The presence of mesh metadata "
+                "does not demonstrate mesh convergence."
+            )
+        lines.append("")
+    return lines
+
+
 def vv_markdown_lines(report: GuardianReport) -> list[str]:
     lines = [
         "## Verification and Validation Activities",
@@ -30,6 +53,7 @@ def vv_markdown_lines(report: GuardianReport) -> list[str]:
             )
     else:
         lines.append("_No benchmarks available._")
+    lines.extend(_mesh_lines(report))
     if report.traceability is not None:
         lines.extend([
             "",
@@ -51,5 +75,15 @@ def vv_markdown_lines(report: GuardianReport) -> list[str]:
             cells = [_code(v) if v is not None else "_missing_" for v in values]
             cells.append(markdown_text(str(link.get("status", "failed"))))
             lines.append("| " + " | ".join(cells) + " |")
+        partial = [link for link in report.traceability.get("links", []) if link.get("unchecked_fields")]
+        if partial:
+            lines.append("")
+            for link in partial:
+                checked = ", ".join(link.get("checked_fields", [])) or "none"
+                unchecked = ", ".join(link["unchecked_fields"])
+                lines.append(
+                    f"- {_code(link.get('subject'))}: checked and matched: {_code(checked)}; "
+                    f"not verified: {_code(unchecked)}."
+                )
     lines.append("")
     return lines

@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from .evidence_consistency import dedupe, mapping
+from .evidence_consistency import dedupe
 from .io_safety import (
     MAX_REPORT_BYTES,
     InputSafetyError,
@@ -17,6 +17,14 @@ from .io_safety import (
     open_regular_file,
     parse_json,
     validate_filesystem_path,
+)
+from .spec_declarations import (
+    Declaration,
+    collect,
+    conflicts,
+    local_declarations,
+    manifest_declarations,
+    report_declarations,
 )
 from .models import (
     STATUS_FAIL,
@@ -115,14 +123,21 @@ def _trace_locations(
     return locations
 
 
+def _all_declarations(
+    payload: Mapping[str, Any], data: NormalizedEvidenceInput
+) -> list[Declaration]:
+    out = report_declarations(payload)
+    for bench in data.benchmarks:
+        out.extend(local_declarations(data, bench))
+    return out
+
+
 def _linked_paths(payload: Mapping[str, Any], data: NormalizedEvidenceInput) -> set[str]:
-    paths: set[str] = set()
-    for _, record, _ in _trace_locations(payload, data):
-        trace = mapping(record.get("traceability"))
-        value = trace.get("spec_artifact")
-        if isinstance(value, str):
-            paths.add(value)
-    return paths
+    return {
+        item.value
+        for item in _all_declarations(payload, data)
+        if item.key == "spec_artifact" and isinstance(item.value, str)
+    }
 
 
 def _required_artifact(
@@ -300,6 +315,51 @@ def _validate_trace_values(
             )
 
 
+def _extract_all_trace(
+    subject: str, record: Mapping[str, Any], findings: list[Finding], strict: bool
+) -> dict[str, Any] | None:
+    local: list[Finding] = []
+    trace = _extract_trace(subject, record, local)
+    declarations = collect(record)
+    local.extend(conflicts(subject, declarations))
+    if declarations:
+        combined = dict(trace or {})
+        for item in declarations:
+            combined.setdefault(item.key, item.value)
+        for item in declarations:
+            _validate_trace_values(subject, {item.key: item.value}, local)
+        trace = combined
+    if strict and trace is not None and _hash_absent(trace):
+        local = [
+            f for f in local
+            if not (
+                f.code == "SPEC_SHA256_MISMATCH"
+                and f.message == "Recorded spec_sha256 is not a valid SHA-256 digest."
+                and not _has_malformed_hash(declarations)
+            )
+        ]
+        trace.pop("spec_sha256", None)
+    findings.extend(local)
+    return trace
+
+
+def _hash_absent(trace: Mapping[str, Any]) -> bool:
+    value = trace.get("spec_sha256")
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _has_malformed_hash(declarations: list[Declaration]) -> bool:
+    for item in declarations:
+        if item.key != "spec_sha256":
+            continue
+        value = item.value
+        if value is None or (isinstance(value, str) and not value.strip()):
+            continue
+        if not isinstance(value, str) or not _SHA256.fullmatch(value.strip()):
+            return True
+    return False
+
+
 def entry_applies(entry: ArtifactAuditEntry, bench: NormalizedBenchmark, bound: bool) -> bool:
     if not bound:
         return True
@@ -377,7 +437,9 @@ def _read_spec(
     return content
 
 
-def _parse_json_spec(text: str) -> dict[str, str] | None:
+def _parse_json_spec(
+    text: str, subject: str, findings: list[Finding]
+) -> dict[str, str] | None:
     stripped = text.lstrip()
     if not stripped.startswith("{"):
         return None
@@ -387,13 +449,13 @@ def _parse_json_spec(text: str) -> dict[str, str] | None:
         return None
     if not isinstance(value, dict):
         return None
-    nested = value.get("traceability", {})
+    declarations = collect(value, "specification")
+    findings.extend(conflicts(subject, declarations))
     out: dict[str, str] = {}
-    for source in (value, mapping(nested)):
-        for key in TRACE_IDS:
-            if key in source:
-                identifier = _identifier(key, source[key])
-                out[key] = identifier if identifier is not None else ""
+    for item in declarations:
+        if item.key in TRACE_IDS:
+            identifier = _identifier(item.key, item.value)
+            out.setdefault(item.key, identifier if identifier is not None else "")
     return out
 
 
@@ -404,7 +466,7 @@ def _spec_headers(
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError:
         return {}
-    parsed = _parse_json_spec(text)
+    parsed = _parse_json_spec(text, subject, findings)
     if parsed is not None:
         return parsed
     if text.lstrip().startswith("{"):
@@ -499,6 +561,21 @@ def _check_ids(
             )
 
 
+def _strict_hash(
+    subject: str, trace: Mapping[str, Any], findings: list[Finding]
+) -> None:
+    if _hash_absent(trace):
+        findings.append(
+            _f(
+                "MISSING_SPEC_TRACEABILITY",
+                "missing",
+                subject,
+                "Policy requires a valid, non-empty result-side 'spec_sha256' in the report "
+                "or benchmark traceability; a manifest hash alone is not sufficient.",
+            )
+        )
+
+
 def _strict_missing(
     subject: str, trace: Mapping[str, Any], findings: list[Finding]
 ) -> None:
@@ -523,6 +600,7 @@ def _check_link(
     artifacts_dir: str | Path | None,
     strict: bool,
     findings: list[Finding],
+    verified_fields: list[str] | None = None,
 ) -> ArtifactAuditEntry | None:
     bound = _bound_paths(data)
     entry = _select_spec(subject, trace, entries, bench, bound, findings)
@@ -552,8 +630,6 @@ def _check_link(
         if strict:
             _strict_missing(subject, trace, findings)
         return entry
-    if not strict and not any(key in trace for key in TRACE_IDS):
-        return entry
     try:
         content = _read_spec(entry, artifacts_dir)
     except (InputSafetyError, OSError, ValueError) as exc:
@@ -568,25 +644,124 @@ def _check_link(
         return entry
     headers = _spec_headers(subject, content, findings)
     _check_ids(subject, trace, headers, strict, findings)
+    if verified_fields is not None:
+        verified_fields.extend(_verified_fields(trace, entry, headers))
     return entry
+
+
+FULL_TRACE_FIELDS = TRACE_IDS + ("spec_sha256",)
+
+
+def _verified_fields(
+    trace: Mapping[str, Any], entry: ArtifactAuditEntry, headers: Mapping[str, str]
+) -> list[str]:
+    out: list[str] = []
+    if "spec_artifact" in trace and trace["spec_artifact"] == entry.path:
+        out.append("spec_artifact")
+    for key in TRACE_IDS:
+        recorded = _identifier(key, trace.get(key))
+        if recorded is not None and headers.get(key) == recorded:
+            out.append(key)
+    value = trace.get("spec_sha256")
+    if (
+        isinstance(value, str)
+        and _SHA256.fullmatch(value.strip())
+        and entry.actual_sha256 is not None
+        and value.strip().lower() == entry.actual_sha256.lower()
+    ):
+        out.append("spec_sha256")
+    return out
+
+
+def _partial_finding(
+    subject: str, verified_fields: list[str], unchecked: list[str]
+) -> Finding:
+    checked_text = ", ".join(verified_fields) if verified_fields else "none"
+    return _f(
+        "PARTIAL_SPEC_TRACEABILITY",
+        "missing",
+        subject,
+        f"Specification traceability is incomplete or unverified. "
+        f"Fields checked and matched: {checked_text}. "
+        f"Fields not verified: {', '.join(unchecked)}.",
+    )
+
+
+def _claim_locations(
+    payload: Mapping[str, Any], data: NormalizedEvidenceInput
+) -> list[tuple[str, Mapping[str, Any], NormalizedBenchmark | None]]:
+    locations = _trace_locations(payload, data)
+    if data.input_format != "single_benchmark_report":
+        for key in ("details", "metadata", "provenance"):
+            child = payload.get(key)
+            if isinstance(child, Mapping):
+                locations.append((f"report.{key}.traceability", child, None))
+    return locations
+
+
+def _merge_report(claims: list[tuple[str, dict[str, Any], NormalizedBenchmark | None]]) -> dict[str, Any]:
+    report: dict[str, Any] = {}
+    for _, trace, bench in claims:
+        if bench is None:
+            for key, value in trace.items():
+                report.setdefault(key, value)
+    return report
 
 
 def _collect_claims(
     payload: Mapping[str, Any],
     data: NormalizedEvidenceInput,
     findings: list[Finding],
+    strict: bool = False,
 ) -> list[tuple[str, dict[str, Any], NormalizedBenchmark | None]]:
     claims: list[tuple[str, dict[str, Any], NormalizedBenchmark | None]] = []
-    for subject, record, bench in _trace_locations(payload, data):
-        trace = _extract_trace(subject, record, findings)
+    for subject, record, bench in _claim_locations(payload, data):
+        trace = _extract_all_trace(subject, record, findings, strict)
         if trace is not None:
             claims.append((subject, trace, bench))
-    report = next((trace for _, trace, bench in claims if bench is None), None)
-    if report is not None and "spec_artifact" in report:
-        for _, trace, bench in claims:
-            if bench is not None and "spec_artifact" not in trace:
-                trace["spec_artifact"] = report["spec_artifact"]
+    report = _merge_report(claims)
+    for _, trace, bench in claims:
+        if bench is not None:
+            for key, value in report.items():
+                trace.setdefault(key, value)
+        elif report:
+            for key, value in report.items():
+                trace.setdefault(key, value)
     return claims
+
+
+def _manifest_conflicts(
+    payload: Mapping[str, Any],
+    data: NormalizedEvidenceInput,
+    item: Mapping[str, Any],
+    index: int,
+) -> list[Finding]:
+    declared = manifest_declarations(item, index)
+    if not declared:
+        return []
+    subject = f"artifacts[{index}]"
+    out = conflicts(subject, declared)
+    bound, names, valid = declared_bindings(item)
+    report = report_declarations(payload)
+    out.extend(conflicts(subject, declared + report))
+    for bench in data.benchmarks:
+        if not bound or (valid and benchmark_names(bench) & set(names)):
+            out.extend(conflicts(subject, declared + local_declarations(data, bench)))
+    return out
+
+
+def _cross_conflicts(
+    payload: Mapping[str, Any], data: NormalizedEvidenceInput
+) -> list[Finding]:
+    report = report_declarations(payload)
+    out = conflicts("traceability", report)
+    for bench in data.benchmarks:
+        local = local_declarations(data, bench)
+        out.extend(conflicts(f"{bench.name}.traceability", report + local))
+    for index, item in enumerate(data.artifacts):
+        if is_specification_role(str(item.get("role") or "artifact")):
+            out.extend(_manifest_conflicts(payload, data, item, index))
+    return out
 
 
 def _coverage(
@@ -614,6 +789,73 @@ def _coverage(
     return out
 
 
+def _link_status(new_findings: list[Finding], entry: ArtifactAuditEntry | None, unchecked: list[str]) -> str:
+    if any(f.category == "failed" for f in new_findings):
+        return "failed"
+    if new_findings or entry is None or unchecked:
+        return "unverified"
+    return "verified"
+
+
+def _optional_coverage(
+    data: NormalizedEvidenceInput,
+    checked: list[tuple[NormalizedBenchmark | None, ArtifactAuditEntry | None]],
+) -> list[Finding]:
+    out: list[Finding] = []
+    for gap in _coverage(data, checked):
+        out.append(
+            _f(
+                "PARTIAL_SPEC_TRACEABILITY",
+                "missing",
+                gap.subject,
+                f"No fully verified specification traceability covers {gap.subject}. "
+                "Fields checked and matched: none. "
+                "Fields not verified: case_id, revision, load_case_id, spec_sha256.",
+            )
+        )
+    return out
+
+
+def _link_summary(
+    subject: str,
+    trace: Mapping[str, Any],
+    entry: ArtifactAuditEntry | None,
+    verified_fields: list[str],
+    status: str,
+) -> dict[str, Any]:
+    summary: dict[str, Any] = {
+        "subject": subject,
+        "spec_artifact": entry.path if entry is not None else None,
+        "spec_sha256": entry.actual_sha256 if entry is not None else None,
+    }
+    for key in TRACE_IDS:
+        if key in trace:
+            summary[key] = _identifier(key, trace[key])
+    summary["status"] = status
+    summary["checked_fields"] = verified_fields
+    summary["unchecked_fields"] = [key for key in FULL_TRACE_FIELDS if key not in verified_fields]
+    return summary
+
+
+def _uncovered_optional(
+    data: NormalizedEvidenceInput,
+    claims: list[tuple[str, dict[str, Any], NormalizedBenchmark | None]],
+    checked: list[tuple[NormalizedBenchmark | None, ArtifactAuditEntry | None]],
+) -> list[Finding]:
+    if not claims or any(bench is None for _, _, bench in claims):
+        return []
+    declared = {f"{bench.name}.traceability" for _, _, bench in claims if bench is not None}
+    return [gap for gap in _optional_coverage(data, checked) if gap.subject not in declared]
+
+
+def _overall_status(findings: list[Finding], summaries: list[dict[str, Any]]) -> str:
+    if any(f.category == "failed" for f in findings):
+        return "failed"
+    if findings or not summaries or any(item["status"] != "verified" for item in summaries):
+        return "unverified"
+    return "verified"
+
+
 def verify_traceability(
     payload: Mapping[str, Any],
     data: NormalizedEvidenceInput,
@@ -623,38 +865,43 @@ def verify_traceability(
 ) -> tuple[dict[str, Any] | None, list[Finding]]:
     """Verify recorded links between results and specification artifacts."""
     strict = policy is not None and policy.require_spec_traceability is True
-    findings: list[Finding] = []
-    claims = _collect_claims(payload, data, findings)
+    findings: list[Finding] = _cross_conflicts(payload, data)
+    claims = _collect_claims(payload, data, findings, strict)
+    initial_conflicts = bool(findings)
     checked: list[tuple[NormalizedBenchmark | None, ArtifactAuditEntry | None]] = []
     summaries: list[dict[str, Any]] = []
     for subject, trace, bench in claims:
         before = len(findings)
+        if strict:
+            _strict_hash(subject, trace, findings)
+        verified_fields: list[str] = []
         entry = _check_link(
-            subject, trace, bench, data, entries, artifacts_dir, strict, findings
+            subject, trace, bench, data, entries, artifacts_dir, strict, findings,
+            verified_fields,
         )
-        checked.append((bench, entry))
-        summary: dict[str, Any] = {
-            "subject": subject,
-            "spec_artifact": entry.path if entry is not None else None,
-            "spec_sha256": entry.actual_sha256 if entry is not None else None,
-        }
-        for key in TRACE_IDS:
-            if key in trace:
-                summary[key] = _identifier(key, trace[key])
-        summary["status"] = "verified" if len(findings) == before and entry is not None else "failed"
-        summaries.append(summary)
+        unchecked = [key for key in FULL_TRACE_FIELDS if key not in verified_fields]
+        if unchecked and not strict:
+            findings.append(_partial_finding(subject, verified_fields, unchecked))
+        if not unchecked:
+            checked.append((bench, entry))
+        status = "failed" if initial_conflicts else _link_status(findings[before:], entry, unchecked)
+        summaries.append(_link_summary(subject, trace, entry, verified_fields, status))
     if strict:
         findings.extend(_coverage(data, checked))
+    else:
+        findings.extend(_uncovered_optional(data, claims, checked))
     findings = dedupe(findings)
     if not claims and not findings:
         return None, []
-    if claims and not findings:
+    overall = _overall_status(findings, summaries)
+    if overall == "verified":
         findings.append(
             _f(
                 "SPEC_TRACEABILITY_VERIFIED",
                 "passed",
                 "traceability",
-                "Recorded case, revision, load-case, and specification links match the verified specification.",
+                "Verified case_id, revision, load_case_id, and spec_sha256 against the "
+                "verified specification.",
             )
         )
-    return {"links": summaries}, findings
+    return {"status": overall, "links": summaries}, findings

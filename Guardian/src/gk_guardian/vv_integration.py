@@ -25,6 +25,8 @@ from .models import (
     NormalizedEvidenceInput,
     ProvenanceCheck,
 )
+from .auditor_specs import verify_expected_specs
+from .evidence_consistency import dedupe
 from .spec_traceability import enforce_artifact_requirements, verify_traceability
 from .vv_traceability import effective_activity, verify_vv
 
@@ -119,7 +121,19 @@ def check_artifact_traceability(
     traceability, trace_findings = verify_traceability(
         payload, data, policy, entries, artifacts_dir
     )
-    return entries, findings + trace_findings, traceability
+    expected = verify_expected_specs(payload, data, policy, entries, artifacts_dir)
+    if expected:
+        trace_findings = list(trace_findings) + expected
+        if any(f.category in ("failed", "missing") for f in expected):
+            trace_findings = [f for f in trace_findings if f.code != "SPEC_TRACEABILITY_VERIFIED"]
+            if traceability is not None:
+                traceability = _mark_links(traceability)
+    return entries, dedupe(findings + trace_findings), traceability
+
+
+def _mark_links(traceability: dict[str, Any]) -> dict[str, Any]:
+    links = [dict(link, status="failed") for link in traceability.get("links", [])]
+    return dict(traceability, status="failed", links=links)
 
 
 def annotate_benchmarks(

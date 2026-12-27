@@ -32,6 +32,7 @@ _ENGINEERING_FAILURE_CODES = frozenset(
         "INVALID_MEASUREMENT_UNCERTAINTY",
         "INVALID_MATERIAL_PROPERTY",
         "INVALID_MESH_METADATA",
+        "MESH_STUDY_FAILED",
     }
 )
 
@@ -180,6 +181,7 @@ def has_concrete_requirements(policy: EvidencePolicy) -> bool:
             policy.required_artifact_paths,
             policy.require_full_artifacts_scan is True,
             has_vv_requirements(policy),
+            policy.expected_spec_sha256 is not None,
         )
     )
 
@@ -259,7 +261,12 @@ def assess(
 
     integrity_findings = [
         f for f in integrity
-        if f.code not in ("DIRECTORY_COMPLETENESS_RELAXED", "MISSING_SPEC_TRACEABILITY")
+        if f.code not in (
+            "DIRECTORY_COMPLETENESS_RELAXED",
+            "MISSING_SPEC_TRACEABILITY",
+            "PARTIAL_SPEC_TRACEABILITY",
+            "MISSING_EXPECTED_SPECIFICATION",
+        )
     ] + artifact_structure
 
     completeness_gaps: list[Finding] = []

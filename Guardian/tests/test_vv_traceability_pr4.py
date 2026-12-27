@@ -823,5 +823,451 @@ class TestSpecificationTraceability(TraceabilityFixture):
         self.assert_blocked(report, "SOLVER_NONCONVERGENCE", FAILED)
 
 
+class TestTraceabilityReviewFixes(TraceabilityFixture):
+    def passed_codes(self, report: Any) -> set[str]:
+        return {f.code for f in report.passed}
+
+    def verify_without_directory(self, fmt: str, **extra: Any) -> Any:
+        policy = self.effective_policy(extra)
+        if fmt == "json":
+            return verify_report_data(copy.deepcopy(self.payload), policy=policy)
+        # Capture the CSV and sidecar by writing equivalent inputs.
+        csv_path = self.root / "results.csv"
+        csv_path.write_text(
+            "benchmark,metric,unit,measured,analytical,tolerance,claimed_ok,solver,solver_version,evidence_type\n"
+            "beam,deflection_mm,mm,1.6,1.6,0.01,true,calculix,2.21,simulated\n",
+            encoding="utf-8",
+        )
+        metadata = {
+            key: copy.deepcopy(value)
+            for key, value in self.payload.items()
+            if key not in ("benchmarks", "schema_version")
+        }
+        metadata["schema_version"] = "1.0.0"
+        meta_path = self.root / "metadata.json"
+        meta_path.write_text(json.dumps(metadata), encoding="utf-8")
+        return verify_report_file(csv_path, metadata_path=meta_path, policy=policy)
+
+    def test_strict_policy_requires_result_side_specification_hash(self) -> None:
+        for fmt in FORMATS:
+            for scope in ("report", "benchmark"):
+                with self.subTest(fmt=fmt, scope=scope):
+                    original = copy.deepcopy(self.payload)
+                    target = self.payload if scope == "report" else self.bench
+                    if scope == "benchmark":
+                        self.bench["traceability"] = self.payload.pop("traceability")
+                    self.assert_verified(self.verify(fmt, require_spec_traceability=True))
+                    saved = target["traceability"].pop("spec_sha256")
+                    self.assertEqual(self.payload["artifacts"][0]["sha256"], saved)
+                    for missing in ("absent", None, "", "   "):
+                        if missing != "absent":
+                            target["traceability"]["spec_sha256"] = missing
+                        report = self.verify(fmt, require_spec_traceability=True)
+                        self.assert_blocked(report, "MISSING_SPEC_TRACEABILITY", INCOMPLETE)
+                        self.assertEqual(
+                            report.assessment.evidence_completeness.status, "INCOMPLETE"
+                        )
+                        self.assertNotIn("SPEC_TRACEABILITY_VERIFIED", self.passed_codes(report))
+                    target["traceability"]["spec_sha256"] = "z" * 64
+                    self.assert_blocked(
+                        self.verify(fmt, require_spec_traceability=True),
+                        "SPEC_SHA256_MISMATCH",
+                        FAILED,
+                    )
+                    self.payload = original
+
+    def put_trace(self, location: str, key: str, value: Any) -> None:
+        if location == "report":
+            self.payload[key] = value
+        elif location in ("traceability", "specification", "spec"):
+            self.payload.setdefault(location, {})[key] = value
+        elif location == "benchmark":
+            self.bench["details"][key] = value
+        elif location == "benchmark.traceability":
+            self.bench["details"].setdefault("traceability", {})[key] = value
+        elif location == "benchmark.specification":
+            self.bench["details"].setdefault("specification", {})[key] = value
+        else:
+            raise AssertionError(location)
+
+    def test_consistent_traceability_across_locations_verifies(self) -> None:
+        trace = copy.deepcopy(self.payload["traceability"])
+        locations = (
+            "report", "specification", "spec", "benchmark",
+            "benchmark.traceability", "benchmark.specification",
+        )
+        for location in locations:
+            for key, value in trace.items():
+                self.put_trace(location, key, value)
+        self.payload["revision"] = 2
+        self.payload["specification"]["spec_sha256"] = trace["spec_sha256"].upper()
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt):
+                self.assert_verified(self.verify(fmt, require_spec_traceability=True))
+
+    def test_conflicting_traceability_across_locations_fails(self) -> None:
+        different = {
+            "case_id": "CASE-OTHER",
+            "revision": "3",
+            "load_case_id": "LC-OTHER",
+            "spec_artifact": "other.txt",
+            "spec_sha256": "0" * 64,
+        }
+        original = copy.deepcopy(self.payload)
+        locations = (
+            "report", "specification", "spec", "benchmark",
+            "benchmark.traceability", "benchmark.specification",
+        )
+        for fmt in FORMATS:
+            for location in locations:
+                for key, value in different.items():
+                    with self.subTest(fmt=fmt, location=location, key=key):
+                        self.payload = copy.deepcopy(original)
+                        self.put_trace(location, key, value)
+                        report = self.verify(fmt)
+                        self.assert_blocked(report, "CONFLICTING_SPEC_TRACEABILITY", FAILED)
+                        self.assertNotIn("SPEC_TRACEABILITY_VERIFIED", self.passed_codes(report))
+        self.payload = original
+
+    def test_conflicts_without_structured_traceability_fail(self) -> None:
+        del self.payload["traceability"]
+        self.payload["case_id"] = "CASE-1"
+        self.payload["specification"] = {"case_id": "CASE-OTHER"}
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt):
+                self.assert_blocked(
+                    self.verify(fmt), "CONFLICTING_SPEC_TRACEABILITY", FAILED
+                )
+
+    def test_json_specification_artifact_conflicts_fail(self) -> None:
+        good = {
+            "case_id": "CASE-1",
+            "revision": "2",
+            "load_case_id": "LC-1",
+            "traceability": {"case_id": "CASE-1"},
+        }
+        self.replace_spec(json.dumps(good), update_trace=True)
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt):
+                self.assert_verified(self.verify(fmt, require_spec_traceability=True))
+        good["traceability"] = {"case_id": "CASE-OTHER"}
+        self.replace_spec(json.dumps(good), update_trace=True)
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt):
+                self.assert_blocked(
+                    self.verify(fmt), "CONFLICTING_SPEC_TRACEABILITY", FAILED
+                )
+
+    def test_manifest_traceability_conflict_fails(self) -> None:
+        self.payload["artifacts"][0]["case_id"] = "CASE-1"
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt):
+                self.assert_verified(self.verify(fmt))
+        self.payload["artifacts"][0]["case_id"] = "CASE-OTHER"
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt):
+                self.assert_blocked(
+                    self.verify(fmt), "CONFLICTING_SPEC_TRACEABILITY", FAILED
+                )
+
+    def test_matching_auditor_specification_hash_verifies(self) -> None:
+        expected = digest(SPEC.encode())
+        for fmt in FORMATS:
+            for value in (expected, expected.upper(), {"beam": expected.upper()}):
+                with self.subTest(fmt=fmt, value=value):
+                    report = self.verify(
+                        fmt, expected_spec_sha256=value, require_spec_traceability=True
+                    )
+                    self.assert_verified(report)
+                    self.assertIn("EXPECTED_SPEC_SHA256_VERIFIED", self.passed_codes(report))
+        del self.payload["traceability"]
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt, traceability=False):
+                self.assert_verified(self.verify(fmt, expected_spec_sha256=expected))
+        for value in (expected, {"beam": expected}):
+            self.assertTrue(
+                has_concrete_requirements(
+                    parse_evidence_policy({"expected_spec_sha256": value})
+                )
+            )
+
+    def test_auditor_hash_detects_rewritten_submitted_hashes(self) -> None:
+        expected = digest(SPEC.encode())
+        self.replace_spec(SPEC.replace("20000 N", "40000 N"), update_trace=True)
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt):
+                # Both submitted hashes agree with each other and with the changed file.
+                self.assert_verified(self.verify(fmt))
+                for value in (expected, {"beam": expected}):
+                    report = self.verify(fmt, expected_spec_sha256=value)
+                    self.assert_blocked(report, "EXPECTED_SPEC_SHA256_MISMATCH", FAILED)
+                    messages = " ".join(f.message for f in report.failed)
+                    self.assertIn("Specification artifact", messages)
+                    self.assertIn("Result-side", messages)
+                    self.assertEqual(report.assessment.evidence_integrity.status, "FAILED")
+
+    def test_auditor_hash_checks_result_side_hash(self) -> None:
+        expected = digest(SPEC.encode())
+        self.payload["traceability"]["spec_sha256"] = "1" * 64
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt):
+                report = self.verify(fmt, expected_spec_sha256=expected)
+                self.assert_blocked(report, "EXPECTED_SPEC_SHA256_MISMATCH", FAILED)
+
+    def test_auditor_hash_requires_verified_specification(self) -> None:
+        expected = digest(SPEC.encode())
+        self.policy = {}
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt, case="no directory"):
+                report = self.verify_without_directory(fmt, expected_spec_sha256=expected)
+                self.assert_blocked(report, "MISSING_EXPECTED_SPECIFICATION")
+        original = copy.deepcopy(self.payload)
+        del self.payload["traceability"]
+        self.payload["artifacts"] = []
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt, case="no manifest"):
+                report = self.verify(fmt, expected_spec_sha256=expected)
+                self.assert_blocked(report, "MISSING_EXPECTED_SPECIFICATION", INCOMPLETE)
+        self.payload = copy.deepcopy(original)
+        (self.artifacts / "spec.txt").unlink()
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt, case="missing file"):
+                report = self.verify(fmt, expected_spec_sha256={"beam": expected})
+                self.assert_blocked(report, "MISSING_EXPECTED_SPECIFICATION")
+
+    def test_auditor_hash_mapping_is_benchmark_specific(self) -> None:
+        self.make_hybrid()
+        other = SPEC.replace("CASE-1", "CASE-2")
+        (self.artifacts / "lab.txt").write_text(other, encoding="utf-8")
+        self.payload["artifacts"][0].pop("benchmarks")
+        self.payload["artifacts"][0]["benchmark"] = "beam"
+        lab_entry = self.entry("lab.txt")
+        lab_entry["benchmark"] = "lab"
+        self.payload["artifacts"].append(lab_entry)
+        self.bench["traceability"] = self.payload.pop("traceability")
+        self.payload["benchmarks"]["lab"]["traceability"] = {
+            "case_id": "CASE-2",
+            "revision": "2",
+            "load_case_id": "LC-1",
+            "spec_artifact": "lab.txt",
+            "spec_sha256": digest(other.encode()),
+        }
+        mapping = {"beam": digest(SPEC.encode()), "lab": digest(other.encode())}
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt):
+                self.assert_verified(
+                    self.verify(fmt, expected_spec_sha256=mapping, require_spec_traceability=True)
+                )
+                swapped = {"beam": mapping["lab"], "lab": mapping["beam"]}
+                self.assert_blocked(
+                    self.verify(fmt, expected_spec_sha256=swapped),
+                    "EXPECTED_SPEC_SHA256_MISMATCH",
+                    FAILED,
+                )
+                unknown = dict(mapping, absent=mapping["beam"])
+                self.assert_blocked(
+                    self.verify(fmt, expected_spec_sha256=unknown),
+                    "MISSING_EXPECTED_SPECIFICATION",
+                    INCOMPLETE,
+                )
+
+    def test_malformed_auditor_specification_hash_is_invalid_policy(self) -> None:
+        good = digest(SPEC.encode())
+        invalid = (
+            None, "", "abc", "g" * 64, good + "0", " " + good, good + "\n",
+            "sha256:" + good, 123, [], [good], {}, {"": good},
+            {"beam": "bad"}, {"beam": None}, {"beam": [good]},
+        )
+        for fmt in FORMATS:
+            for value in invalid:
+                with self.subTest(fmt=fmt, value=value):
+                    report = self.verify(fmt, expected_spec_sha256=value)
+                    self.assert_blocked(report, "INVALID_POLICY", FAILED)
+                    self.assertEqual(
+                        report.assessment.evidence_completeness.status, "UNVERIFIED"
+                    )
+        direct = replace(
+            parse_evidence_policy(self.effective_policy({})),
+            expected_spec_sha256="invalid",
+        )
+        report = verify_report_data(self.payload, artifacts_dir=self.artifacts, policy=direct)
+        self.assert_blocked(report, "INVALID_POLICY", FAILED)
+
+    def test_failed_mesh_studies_fail_without_policy(self) -> None:
+        cases = (
+            {"mesh_converged": False},
+            {"mesh_convergence": {"converged": False}},
+            {"mesh_study": {"status": "failed"}},
+            {"mesh_study": {"status": "diverged"}},
+            {"mesh_study": {"status": "not_converged"}},
+            {"mesh_study": {"status": "diverging"}},
+            {"mesh_study": {"status": "non-monotonic"}},
+            {"mesh_study": "diverged"},
+            {"mesh": {"converged": False}},
+            {"mesh_refinement": [{"elements": 8, "value": 1.6}, {"elements": 16, "value": 3.2}]},
+            {"mesh_study": [1.0, 1.2, 1.6, 2.4]},
+            {"mesh_study": {"values": [1.0, 1.1, 1.4]}},
+            {"mesh_refinement": {"errors": [0.1, 0.2, 0.4]}},
+            {"mesh_study": {"levels": [{"status": "converged"}, {"status": "failed"}]}},
+            {"mesh_study": {"converged": True, "status": "diverged"}},
+            {"mesh_converged": "false"},
+        )
+        for fmt in FORMATS:
+            for scope in ("report", "benchmark"):
+                for case in cases:
+                    with self.subTest(fmt=fmt, scope=scope, case=case):
+                        target = self.payload if scope == "report" else self.bench["details"]
+                        target.update(copy.deepcopy(case))
+                        try:
+                            report = self.verify(fmt)
+                            self.assert_blocked(report, "MESH_STUDY_FAILED", FAILED)
+                            self.assertNotIn(
+                                "MESH_CONVERGENCE_RECORDED", self.passed_codes(report)
+                            )
+                        finally:
+                            for key in case:
+                                del target[key]
+
+    def test_passing_mesh_studies_verify(self) -> None:
+        cases = (
+            {"mesh_converged": True},
+            {"mesh_convergence": {"converged": True}},
+            {"mesh_study": {"status": "converged"}},
+            {
+                "mesh_refinement": [
+                    {"elements": 8, "value": 1.5},
+                    {"elements": 16, "value": 1.58},
+                    {"elements": 32, "value": 1.6},
+                ],
+                "mesh_converged": True,
+            },
+            {
+                "mesh_study": {
+                    "status": "passed",
+                    "element_count": [32, 16, 8],
+                    "errors": [0.01, 0.02, 0.04],
+                }
+            },
+        )
+        for fmt in FORMATS:
+            for scope in ("report", "benchmark"):
+                for case in cases:
+                    with self.subTest(fmt=fmt, scope=scope, case=case):
+                        target = self.payload if scope == "report" else self.bench["details"]
+                        target.update(copy.deepcopy(case))
+                        try:
+                            report = self.verify(fmt)
+                            self.assert_verified(report)
+                            self.assertIn(
+                                "MESH_CONVERGENCE_RECORDED", self.passed_codes(report)
+                            )
+                        finally:
+                            for key in case:
+                                del target[key]
+
+    def test_mesh_metadata_presence_does_not_claim_convergence(self) -> None:
+        self.bench["details"] = {"mesh": {"element_count": 8, "element_type": "B31"}}
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt):
+                report = self.verify(fmt, require_mesh_metadata=True)
+                self.assert_verified(report)
+                self.assertIn("MESH_METADATA_PRESENT", self.passed_codes(report))
+                self.assertNotIn("MESH_CONVERGENCE_RECORDED", self.passed_codes(report))
+                message = next(
+                    f.message for f in report.passed if f.code == "MESH_METADATA_PRESENT"
+                )
+                self.assertIn("does not demonstrate mesh convergence", message)
+                markdown = render_markdown_report(report)
+                self.assertIn("### Mesh Metadata and Mesh Convergence", markdown)
+                self.assertIn("not recorded", markdown)
+
+                self.bench["details"]["mesh_study"] = {"converged": True}
+                report = self.verify(fmt, require_mesh_metadata=True)
+                self.assert_verified(report)
+                self.assertIn("MESH_METADATA_PRESENT", self.passed_codes(report))
+                self.assertIn("MESH_CONVERGENCE_RECORDED", self.passed_codes(report))
+
+                self.bench["details"]["mesh_study"] = {"converged": False}
+                report = self.verify(fmt, require_mesh_metadata=True)
+                self.assert_blocked(report, "MESH_STUDY_FAILED", FAILED)
+                self.assertIn("MESH_STUDY_FAILED", render_markdown_report(report))
+                del self.bench["details"]["mesh_study"]
+
+    def test_partial_optional_traceability_is_not_fully_verified(self) -> None:
+        full = copy.deepcopy(self.payload["traceability"])
+        cases = [
+            ({"spec_artifact": "spec.txt"}, ["spec_artifact"]),
+            ({"case_id": "CASE-1"}, ["case_id"]),
+            (
+                {"spec_artifact": "spec.txt", "spec_sha256": full["spec_sha256"]},
+                ["spec_artifact", "spec_sha256"],
+            ),
+        ]
+        for omitted in ("case_id", "revision", "load_case_id", "spec_sha256"):
+            partial = {key: value for key, value in full.items() if key != omitted}
+            checked = [
+                key for key in ("spec_artifact", "case_id", "revision", "load_case_id", "spec_sha256")
+                if key in partial
+            ]
+            cases.append((partial, checked))
+        for fmt in FORMATS:
+            for partial, checked in cases:
+                with self.subTest(fmt=fmt, partial=partial):
+                    self.payload["traceability"] = copy.deepcopy(partial)
+                    report = self.verify(fmt, require_spec_traceability=False)
+                    self.assert_blocked(report, "PARTIAL_SPEC_TRACEABILITY", INCOMPLETE)
+                    self.assertNotIn("SPEC_TRACEABILITY_VERIFIED", self.passed_codes(report))
+                    self.assertEqual(report.traceability["status"], "unverified")
+                    link = report.traceability["links"][0]
+                    self.assertEqual(link["status"], "unverified")
+                    self.assertEqual(link["checked_fields"], checked)
+                    unchecked = [
+                        key for key in ("case_id", "revision", "load_case_id", "spec_sha256")
+                        if key not in checked
+                    ]
+                    self.assertEqual(link["unchecked_fields"], unchecked)
+                    finding = next(
+                        f for f in report.missing if f.code == "PARTIAL_SPEC_TRACEABILITY"
+                    )
+                    self.assertIn(
+                        "Fields checked and matched: " + ", ".join(checked) + ".",
+                        finding.message,
+                    )
+                    self.assertIn("not verified", render_markdown_report(report))
+
+    def test_recorded_identifier_absent_from_specification_is_unverified(self) -> None:
+        self.replace_spec("case_id: CASE-1\nrevision: 2\nApplied load: 20000 N\n", update_trace=True)
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt):
+                report = self.verify(fmt)
+                self.assert_blocked(report, "PARTIAL_SPEC_TRACEABILITY", INCOMPLETE)
+                self.assertEqual(
+                    report.traceability["links"][0]["unchecked_fields"], ["load_case_id"]
+                )
+                self.assertNotIn("SPEC_TRACEABILITY_VERIFIED", self.passed_codes(report))
+
+    def test_complete_optional_traceability_verifies_all_fields(self) -> None:
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt):
+                report = self.verify(fmt, require_spec_traceability=False)
+                self.assert_verified(report)
+                self.assertIn("SPEC_TRACEABILITY_VERIFIED", self.passed_codes(report))
+                self.assertEqual(report.traceability["status"], "verified")
+                link = report.traceability["links"][0]
+                self.assertEqual(link["status"], "verified")
+                self.assertEqual(
+                    link["checked_fields"],
+                    ["spec_artifact", "case_id", "revision", "load_case_id", "spec_sha256"],
+                )
+                self.assertEqual(link["unchecked_fields"], [])
+        del self.payload["traceability"]
+        for fmt in FORMATS:
+            with self.subTest(fmt=fmt, traceability=False):
+                report = self.verify(fmt)
+                self.assert_verified(report)
+                self.assertIsNone(report.traceability)
+                self.assertNotIn("SPEC_TRACEABILITY_VERIFIED", self.passed_codes(report))
+
+
 if __name__ == "__main__":
     unittest.main()

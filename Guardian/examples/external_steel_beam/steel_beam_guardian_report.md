@@ -80,7 +80,7 @@
 - **[`PROVENANCE_SOLVER_VERSION`]** (`provenance.environment.solver`): Solver and version recorded: fea-structural-py 910b12672903.
 - **[`ARTIFACT_SHA256_VERIFIED`]** (`artifacts.simply_supported_steel_beam.results_table`): Verified artifact 'steel_beam_results.csv' SHA-256 (bf13fe95c631...).
 - **[`ARTIFACT_SHA256_VERIFIED`]** (`artifacts.simply_supported_steel_beam.input_specification`): Verified artifact 'steel_beam_spec.txt' SHA-256 (91a403827c8d...).
-- **[`SPEC_TRACEABILITY_VERIFIED`]** (`traceability`): Recorded case, revision, load-case, and specification links match the verified specification.
+- **[`SPEC_TRACEABILITY_VERIFIED`]** (`traceability`): Verified case_id, revision, load_case_id, and spec_sha256 against the verified specification.
 - **[`POLICY_EVIDENCE_TYPE_SATISFIED`]** (`policy.evidence_type`): Evidence classification 'simulated' satisfies policy required_evidence_types (simulated).
 - **[`POLICY_PROVENANCE_SATISFIED`]** (`policy.provenance.git.commit_sha`): Required provenance field 'git.commit_sha' is present and verified.
 - **[`POLICY_PROVENANCE_SATISFIED`]** (`policy.provenance.timestamp`): Required provenance field 'timestamp' is present and verified.

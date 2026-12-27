@@ -330,6 +330,9 @@ Regardless of policy, Guardian fails when the input explicitly records:
 
 - `converged: false` or a non-converged `solver_status`, such as `not converged`,
   `diverged`, or `failed` (`SOLVER_NONCONVERGENCE`);
+- a failed, non-converged, non-monotonic, or diverging mesh study, such as
+  `mesh_converged: false`, `mesh_convergence: {"converged": false}`, or
+  `mesh_study: {"status": "diverged"}` (`MESH_STUDY_FAILED`);
 - negative, non-finite, or non-numeric `uncertainty` or `measurement_uncertainty`
   (`INVALID_MEASUREMENT_UNCERTAINTY`);
 - a non-positive or invalid elastic, shear, or bulk modulus, including
@@ -340,13 +343,29 @@ Regardless of policy, Guardian fails when the input explicitly records:
 | --- | --- |
 | `required_vv_activities` | Every benchmark must declare or inherit one of the listed V&V activities. |
 | `require_solver_convergence` | Every simulated benchmark needs `converged: true` and a finite non-negative residual (`residual_norm`, `residual`, `final_residual`, or `residuals`). These may be nested in `convergence`. |
-| `require_mesh_metadata` | Every simulated benchmark needs a positive `node_count`, `element_count`, `cell_count`, `mesh_size`, `element_size`, `time_step`, `timestep`, or `dt`, directly or in `mesh` or `discretization`. |
+| `require_mesh_metadata` | Every simulated benchmark needs a positive `node_count`, `element_count`, `cell_count`, `mesh_size`, `element_size`, `time_step`, `timestep`, or `dt`, directly or in `mesh` or `discretization`. This checks metadata presence only and does not demonstrate mesh convergence. |
 | `require_physical_uncertainty` | Every physical benchmark needs an instrument or sensor identifier, `calibration_id`, ISO-8601 `calibration_date`, and a finite non-negative uncertainty. |
-| `require_spec_traceability` | Every benchmark must be linked to a verified specification with matching `case_id`, `revision`, and `load_case_id`. |
+| `require_spec_traceability` | Every benchmark must be linked to a verified specification with matching `case_id`, `revision`, and `load_case_id`, and the results must record a matching `spec_sha256`. |
+| `expected_spec_sha256` | The auditor's expected specification hash, as a 64-character hexadecimal SHA-256 string or a mapping of benchmark names to such strings. |
 
 These policy fields are optional and disabled by default. Guardian checks the
 recorded metadata; it does not independently rerun a solver or establish mesh
 convergence.
+
+### Mesh metadata and mesh convergence
+
+`MESH_METADATA_PRESENT` means only that mesh or discretization metadata, such as
+`element_count` or `element_type`, was recorded. It does not demonstrate mesh
+convergence. `MESH_CONVERGENCE_RECORDED` means the input records a converged mesh
+study and Guardian found no recorded failure in it.
+
+Mesh studies can be recorded in `mesh_study`, `mesh_convergence`,
+`mesh_refinement`, and corresponding grid-study fields, at report or benchmark
+level or in the CSV metadata sidecar. Guardian also fails a recorded refinement
+series when successive changes in the solution increase, when recorded errors
+increase, or when a two-level study changes by at least half of the larger
+absolute value. A failed mesh study fails verification even when
+`require_mesh_metadata` is disabled.
 
 ### Consistent evidence types and physical provenance
 
@@ -405,9 +424,42 @@ Whenever traceability records `spec_sha256`, it must match the verified
 specification (`SPEC_SHA256_MISMATCH` otherwise). Identifiers recorded in both
 the results and the specification must agree (`SPEC_TRACEABILITY_MISMATCH`
 otherwise). With `require_spec_traceability: true`, all three identifiers must
-be present in both places and every benchmark must be covered by the linked
-verified specification. Record `spec_sha256` as well to detect any change to the
-specification content.
+be present in both places, the results themselves must record a valid
+`spec_sha256`, and every benchmark must be covered by the linked verified
+specification. The hash in the artifact manifest does not replace the
+result-side hash; omitting the result-side hash produces
+`MISSING_SPEC_TRACEABILITY`.
+
+Traceability identifiers may also appear as flat fields or in `specification`
+and `spec` objects, on the report or on a benchmark. Repeated values must agree.
+Different values for the same identifier fail with
+`CONFLICTING_SPEC_TRACEABILITY`, including conflicts within a JSON specification
+artifact or its manifest entry.
+
+`SPEC_TRACEABILITY_VERIFIED` is emitted only when `case_id`, `revision`,
+`load_case_id`, and `spec_sha256` were all checked and matched. If traceability
+is supplied only partially, the link is `unverified` and Guardian emits
+`PARTIAL_SPEC_TRACEABILITY`, preventing a complete or verified result. The
+finding and the JSON fields `checked_fields` and `unchecked_fields` identify
+exactly which fields were checked. Reports that supply no traceability remain
+allowed unless the policy requires it.
+
+### Auditor-controlled specification hash
+
+Set `expected_spec_sha256` in the auditor policy to pin the specification
+independently of the submitted results:
+
+```json
+{"expected_spec_sha256": {"beam": "<64-character SHA-256>"}}
+```
+
+A single string applies to every benchmark. Guardian compares the auditor's
+hash, ignoring hexadecimal case, with the actual verified specification and
+with any result-side `spec_sha256`. A mismatch fails with
+`EXPECTED_SPEC_SHA256_MISMATCH`, even if the submitted manifest and result
+hashes were both updated. If no verified specification is available, Guardian
+reports `MISSING_EXPECTED_SPECIFICATION`. Malformed policy values produce
+`INVALID_POLICY`.
 
 ## Three separate assessments
 

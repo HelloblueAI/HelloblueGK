@@ -15,6 +15,7 @@ from .evidence_consistency import (
     physical_records,
     valid_calibration_date,
 )
+from .mesh_studies import check_mesh_studies
 from .models import (
     EVIDENCE_PHYSICAL,
     EVIDENCE_SIMULATED,
@@ -482,8 +483,19 @@ def _require_mesh(payload: Mapping[str, Any], bench: NormalizedBenchmark) -> lis
                 "MISSING_MESH_METADATA",
                 "missing",
                 subject,
-                "Policy requires a positive node, element, or cell count, mesh size, "
-                "or time step for every simulated benchmark.",
+                "Policy requires mesh/discretization metadata: a positive node, element, "
+                "or cell count, mesh size, or time step for every simulated benchmark. "
+                "Mesh metadata presence alone would not demonstrate mesh convergence.",
+            )
+        )
+    elif not out:
+        out.append(
+            finding(
+                "MESH_METADATA_PRESENT",
+                "passed",
+                subject,
+                "Mesh/discretization metadata is present, satisfying require_mesh_metadata. "
+                "This confirms metadata presence only and does not demonstrate mesh convergence.",
             )
         )
     return out
@@ -666,4 +678,5 @@ def verify_vv(
         out.extend(_activity_origin_check(bench, data, activity))
         out.extend(_required_activity(bench, activity, policy))
         out.extend(_policy_checks(payload, data, bench, policy))
+    out.extend(check_mesh_studies(payload))
     return dedupe(out)

@@ -144,9 +144,12 @@ for details.
 
 Reports and benchmarks can declare `vv_activity` as `code_verification`,
 `solution_verification`, or `physical_validation`. Guardian always fails on
-recorded solver nonconvergence, invalid measurement uncertainty, and non-physical
-material moduli. Auditor policies can require V&V activities, solver convergence,
+recorded solver nonconvergence, failed or diverging mesh studies, invalid
+measurement uncertainty, and non-physical material moduli. Auditor policies can require V&V activities, solver convergence,
 mesh metadata, and physical calibration and uncertainty metadata.
+`require_mesh_metadata` checks only that mesh or discretization metadata is
+present; it does not demonstrate mesh convergence. Recorded mesh studies are
+reported separately, and Guardian does not independently rerun them.
 
 Each benchmark's evidence type must agree with the report, and hybrid reports
 must include both simulated and physical evidence. Physical measurements can be
@@ -156,7 +159,12 @@ instead of default solver provenance.
 Required artifacts cannot be empty, and declared artifact bindings must name
 existing benchmarks. Optional `traceability` metadata links results to a
 specification by `case_id`, `revision`, `load_case_id`, and `spec_sha256`; set
-`require_spec_traceability` in the policy to make this linkage mandatory.
+`require_spec_traceability` in the policy to make this linkage mandatory,
+including a result-side `spec_sha256`. Conflicting traceability values in
+different locations fail. Partial traceability is reported as unverified and
+lists only the fields that were actually checked. An auditor can pin the
+specification with the policy field `expected_spec_sha256`, either as one
+SHA-256 string or as a mapping from benchmark names to SHA-256 strings.
 See [External Interoperability](docs/EXTERNAL_INTEROP.md#vv-activities-and-engineering-metadata)
 for details.
 
