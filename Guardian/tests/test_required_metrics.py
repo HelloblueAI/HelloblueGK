@@ -369,11 +369,11 @@ class TestRequiredMetricsPolicy(unittest.TestCase):
 
     def test_duplicate_metric_requirements_in_policy_file_are_invalid(self) -> None:
         policies = [
-            '{"required_benchmarks": ["simply_supported_steel_beam"], '
-            '"required_metrics": {"simply_supported_steel_beam": ["support_reaction_kn"]}, '
+            '{"required_benchmarks": ["simply_supported_steel_beam"], ' +
+            '"required_metrics": {"simply_supported_steel_beam": ["support_reaction_kn"]}, ' +
             '"required_metrics": {}}',
-            '{"required_metrics": {'
-            '"simply_supported_steel_beam": ["support_reaction_kn"], '
+            '{"required_metrics": {' +
+            '"simply_supported_steel_beam": ["support_reaction_kn"], ' +
             '"simply_supported_steel_beam": ["midspan_deflection_mm"]}}',
         ]
         for text in policies:
