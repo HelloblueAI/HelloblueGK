@@ -296,7 +296,12 @@ class TestRequiredMetricsPolicy(unittest.TestCase):
         report = self._json_verify(payload, policy)
         self.assertIn("POLICY_METRIC_PRESENT", {f.code for f in report.passed})
         self._assert_complete(report)
-        self._assert_complete(self._json_verify(payload))
+        auditor_policy = copy.deepcopy(self.policy)
+        auditor_policy["acceptance_criteria"][BENCH]["custom_value"] = {
+            "max_relative_error": 0.005,
+            "expected_unit": "dimensionless",
+        }
+        self._assert_complete(self._json_verify(payload, auditor_policy))
 
     def test_metrics_only_policy_is_active(self) -> None:
         bare = {"required_metrics": {BENCH: list(METRICS)}}

@@ -1,5 +1,5 @@
 {
-  "policy_version": "1.0.0",
+  "policy_version": "1.1.0",
   "name": "external-steel-beam-policy",
   "description": "Required evidence for an offline structural simulation exported by an external tool.",
   "required_evidence_types": [
@@ -32,5 +32,21 @@
     "steel_beam_results.csv",
     "steel_beam_spec.txt"
   ],
-  "require_complete_directory_coverage": true
+  "require_complete_directory_coverage": true,
+  "acceptance_criteria": {
+    "simply_supported_steel_beam": {
+      "midspan_deflection_mm": {
+        "max_relative_error": 0.005,
+        "expected_unit": "mm"
+      },
+      "max_bending_stress_mpa": {
+        "max_relative_error": 0.005,
+        "expected_unit": "MPa"
+      },
+      "support_reaction_kn": {
+        "max_relative_error": 0.005,
+        "expected_unit": "kN"
+      }
+    }
+  }
 }

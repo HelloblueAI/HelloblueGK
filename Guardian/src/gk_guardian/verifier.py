@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import asdict, replace
 import json
 from pathlib import Path
 from typing import Any
 
+from .acceptance import UNVERSIONED_POLICY, canonical_policy_sha256, top_level_criteria_findings
 from .adapters import normalize_input
 from .assessment import apply_optional_provenance, assess, assess_rejected_input
 from .csv_adapter import ExternalInputError, load_metadata, parse_csv_report
@@ -62,7 +63,7 @@ def _corrupted_report(
         subject="input",
         message="Input payload is corrupted or unreadable and must be inspected by a human engineer.",
     )
-    return GuardianReport(
+    report = GuardianReport(
         guardian_schema_version=GUARDIAN_SCHEMA_VERSION,
         input_format="invalid",
         source_path=source_path,
@@ -87,6 +88,41 @@ def _corrupted_report(
         human_review=[review_finding],
         limitations=list(DOCUMENTED_LIMITATIONS),
         assessment=assess_rejected_input(code, policy),
+    )
+    return _record_policy(report, policy)
+
+
+def _policy_identity(policy: EvidencePolicy | None) -> tuple[str | None, str | None]:
+    if policy is None:
+        return None, None
+    version = policy.policy_version
+    if version is None and not policy.parse_errors:
+        version = UNVERSIONED_POLICY
+    digest = policy.policy_sha256
+    if digest is None and policy.source_path is None and not policy.parse_errors:
+        # Directly constructed EvidencePolicy objects have no original JSON document.
+        data = asdict(policy)
+        data.pop("policy_sha256", None)
+        data.pop("source_path", None)
+        try:
+            digest = canonical_policy_sha256(data)
+        except (TypeError, ValueError, RecursionError):
+            digest = None
+    return version, digest
+
+
+def _record_policy(report: GuardianReport, policy: EvidencePolicy | None) -> GuardianReport:
+    version, digest = _policy_identity(policy)
+    source = "exporter"
+    if policy is not None and policy.parse_errors:
+        source = "invalid_policy"
+    elif policy is not None and policy.acceptance_criteria:
+        source = "auditor"
+    return replace(
+        report,
+        policy_version=version,
+        policy_sha256=digest,
+        acceptance_criteria_source=source,
     )
 
 
@@ -144,10 +180,12 @@ def _verify_report_data(
                 message=issue["message"],
             )
         )
+    all_findings.extend(top_level_criteria_findings(payload))
     structural_findings = list(all_findings)
+    resolved_policy = _coerce_policy(policy)
     bench_verifications = []
     for bench in normalized.benchmarks:
-        bv, b_findings = verify_benchmark(bench)
+        bv, b_findings = verify_benchmark(bench, policy=resolved_policy)
         bench_verifications.append(bv)
         all_findings.extend(b_findings)
 
@@ -233,7 +271,6 @@ def _verify_report_data(
     evidence_cls, cls_findings = classify_evidence(normalized)
     all_findings.extend(cls_findings)
 
-    resolved_policy = _coerce_policy(policy)
     provenance_checks, prov_findings = verify_provenance(normalized)
     provenance_checks, prov_findings = apply_optional_provenance(
         resolved_policy, provenance_checks, prov_findings
@@ -317,6 +354,7 @@ def _verify_report_data(
         limitations=list(DOCUMENTED_LIMITATIONS),
         assessment=assessment,
     )
+    report = _record_policy(report, resolved_policy)
     if csv_findings is not None:
         return replace(report, input_format="external_csv_v1")
     return report
@@ -351,7 +389,9 @@ def _verify_csv_file(
         )
     try:
         metadata = load_metadata(metadata_path) if metadata_path is not None else None
-        payload, adapter_findings = parse_csv_report(text, metadata=metadata)
+        payload, adapter_findings = parse_csv_report(
+            text, metadata=metadata, policy=_coerce_policy(policy)
+        )
     except ExternalInputError as exc:
         return _corrupted_report(
             str(exc),

@@ -8,6 +8,9 @@
 - **Original Claimed `ok`:** `None`
 - **Independent Numerical Verification:** `PASS`
 - **Findings Summary:** 24 passed, 0 failed, 0 missing, 3 human review item(s)
+- **Policy Version:** `1.1.0`
+- **Policy SHA-256:** `08c3714a2a06fff18b4e5f8b673c3b9229cea4272adc32007c705569988d6ad0`
+- **Acceptance Criteria Source:** Auditor policy acceptance criteria (authoritative).
 
 ## Assessment Summary
 
@@ -52,9 +55,9 @@
 
 ## What Passed
 
-- **[`METRIC_VERIFIED`]** (`simply_supported_steel_beam.max_bending_stress_mpa`): Independently verified 'max_bending_stress_mpa' [MPa]: measured=24, analytical=24, recomputed error=0.0000% <= tolerance 0.5000%.
-- **[`METRIC_VERIFIED`]** (`simply_supported_steel_beam.midspan_deflection_mm`): Independently verified 'midspan_deflection_mm' [mm]: measured=1.6, analytical=1.6, recomputed error=0.0000% <= tolerance 0.5000%.
-- **[`METRIC_VERIFIED`]** (`simply_supported_steel_beam.support_reaction_kn`): Independently verified 'support_reaction_kn' [kN]: measured=10, analytical=10, recomputed error=0.0000% <= tolerance 0.5000%.
+- **[`METRIC_VERIFIED`]** (`simply_supported_steel_beam.max_bending_stress_mpa`): Independently verified 'max_bending_stress_mpa' [MPa]: measured=24, analytical=24, recomputed error=0.0000% <= auditor tolerance 0.5000%.
+- **[`METRIC_VERIFIED`]** (`simply_supported_steel_beam.midspan_deflection_mm`): Independently verified 'midspan_deflection_mm' [mm]: measured=1.6, analytical=1.6, recomputed error=0.0000% <= auditor tolerance 0.5000%.
+- **[`METRIC_VERIFIED`]** (`simply_supported_steel_beam.support_reaction_kn`): Independently verified 'support_reaction_kn' [kN]: measured=10, analytical=10, recomputed error=0.0000% <= auditor tolerance 0.5000%.
 - **[`PASS_FAIL_CONSISTENT`]** (`simply_supported_steel_beam`): Independent numerical verification agrees with claimed ok=true (note: does not waive missing provenance or human review).
 - **[`EVIDENCE_TYPE_VERIFIED`]** (`evidence_classification`): Declared evidence_type 'simulated' is consistent with payload signals.
 - **[`PROVENANCE_COMMIT_SHA`]** (`provenance.git.commit_sha`): Valid 40-character commit SHA recorded: 910b12672903aabd9dd58ee7fcf6f1f0d06d7571.

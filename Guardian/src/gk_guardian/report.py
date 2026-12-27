@@ -44,6 +44,50 @@ def render_json_report(report: GuardianReport) -> str:
     return json.dumps(report.to_dict(), indent=2) + "\n"
 
 
+def _policy_display(value: str | None, report: GuardianReport) -> str:
+    if value is not None:
+        tick = chr(96)
+        cleaned = "".join(ch if ch.isprintable() and ch != tick else " " for ch in value)
+        return tick + cleaned + tick
+    if report.policy_version is None and report.policy_sha256 is None:
+        return "_not supplied_"
+    return "_unavailable_"
+
+
+def _absolute_tolerance_lines(report: GuardianReport) -> list[str]:
+    metrics = [
+        m for bench in report.benchmarks for m in bench.metrics
+        if m.absolute_tolerance is not None
+    ]
+    if not metrics:
+        return []
+    lines = [
+        "",
+        "### Auditor Absolute Tolerances",
+        "",
+        "| Benchmark | Metric | Unit | Absolute Error | Maximum Absolute Error |",
+        "| --- | --- | --- | ---: | ---: |",
+    ]
+    for m in metrics:
+        lines.append(
+            f"| {m.benchmark} | {m.metric} | {m.unit or 'MISSING'} | "
+            f"{_fmt_num(m.absolute_error)} | {_fmt_num(m.absolute_tolerance)} |"
+        )
+    return lines
+
+
+def _acceptance_description(source: str) -> str:
+    descriptions = {
+        "auditor": "Auditor policy acceptance criteria (authoritative).",
+        "exporter": (
+            "Exporter-supplied tolerances; no auditor acceptance criteria were supplied. "
+            "These limits were not independently selected by an auditor."
+        ),
+        "invalid_policy": "Invalid auditor policy; acceptance criteria could not be verified.",
+    }
+    return descriptions.get(source, source)
+
+
 def render_markdown_report(report: GuardianReport) -> str:
     """Render a clear, human-readable Markdown audit report."""
     lines: list[str] = [
@@ -61,6 +105,9 @@ def render_markdown_report(report: GuardianReport) -> str:
             f"{len(report.failed)} failed, {len(report.missing)} missing, "
             f"{len(report.human_review)} human review item(s)"
         ),
+        f"- **Policy Version:** {_policy_display(report.policy_version, report)}",
+        f"- **Policy SHA-256:** {_policy_display(report.policy_sha256, report)}",
+        f"- **Acceptance Criteria Source:** {_acceptance_description(report.acceptance_criteria_source)}",
         "",
         "## Assessment Summary",
         "",
@@ -102,6 +149,8 @@ def render_markdown_report(report: GuardianReport) -> str:
             for m in bench.metrics:
                 unit_display = m.unit if m.unit else "MISSING"
                 status_label = "PASS" if m.passed else "FAIL"
+                if not m.passed and m.unit_source == "missing":
+                    status_label = "UNVERIFIED"
                 lines.append(
                     f"| `{bench.name}` | `{m.metric}` | {unit_display} | "
                     f"{_fmt_num(m.measured)} | {_fmt_num(m.analytical)} | "
@@ -109,6 +158,7 @@ def render_markdown_report(report: GuardianReport) -> str:
                     f"{_fmt_pct(m.recomputed_relative_error)} | "
                     f"{_fmt_pct(m.tolerance)} | **{status_label}** |"
                 )
+        lines.extend(_absolute_tolerance_lines(report))
     else:
         lines.append("_No benchmarks available to verify._")
 

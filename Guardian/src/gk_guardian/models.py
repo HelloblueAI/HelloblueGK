@@ -48,6 +48,9 @@ class MetricVerification:
     unit_source: str  # "explicit" | "key_suffix" | "missing" | "conflict"
     passed: bool
     issues: list[str] = field(default_factory=list)
+    acceptance_source: str = "exporter"  # "auditor" | "exporter" | "missing" | "invalid_policy"
+    absolute_tolerance: float | None = None
+    absolute_error: float | None = None
 
 
 @dataclass(frozen=True)
@@ -175,6 +178,9 @@ class GuardianReport:
     human_review: list[Finding]
     limitations: list[str]
     assessment: AssessmentSummary = field(default_factory=AssessmentSummary)
+    policy_version: str | None = None
+    policy_sha256: str | None = None
+    acceptance_criteria_source: str = "exporter"
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the report to a plain JSON-compatible dictionary."""

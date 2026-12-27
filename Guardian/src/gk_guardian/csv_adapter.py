@@ -22,12 +22,20 @@ from .models import Finding
 CSV_FORMAT_VERSION = "1.0.0"
 
 REQUIRED_COLUMNS = ("benchmark", "metric", "unit", "measured", "analytical", "tolerance")
+SEPARATE_UNIT_COLUMNS = {
+    "measured_unit": "measured_units",
+    "analytical_unit": "analytical_units",
+    "reference_unit": "reference_units",
+}
 OPTIONAL_COLUMNS = (
     "relative_error",
     "claimed_ok",
     "solver",
     "solver_version",
     "evidence_type",
+    "measured_unit",
+    "analytical_unit",
+    "reference_unit",
 )
 ALLOWED_COLUMNS = frozenset(REQUIRED_COLUMNS + OPTIONAL_COLUMNS)
 CONSISTENCY_COLUMNS = ("solver", "solver_version", "evidence_type")
@@ -201,6 +209,9 @@ def _add_metric(bench: dict[str, Any], row: dict[str, str], line: int) -> None:
             )
         bench["relative_error"][metric] = error
     bench["units"][metric] = row["unit"]
+    for column, field_name in SEPARATE_UNIT_COLUMNS.items():
+        if column in row:
+            bench.setdefault(field_name, {})[metric] = row[column]
 
 
 def _check_required_cells(row: dict[str, str], line: int) -> None:
@@ -218,6 +229,7 @@ def _check_mixed_claims(
     name: str,
     bench: dict[str, Any],
     metric_claims: dict[str, bool | None],
+    policy: Any = None,
 ) -> list[Finding]:
     findings: list[Finding] = []
     for metric, claim in metric_claims.items():
@@ -225,8 +237,11 @@ def _check_mixed_claims(
         for key in ("measured", "analytical", "relative_error", "tolerance", "units"):
             if metric in bench[key]:
                 single[key] = {metric: bench[key][metric]}
+        for field_name in SEPARATE_UNIT_COLUMNS.values():
+            if metric in bench.get(field_name, {}):
+                single[field_name] = {metric: bench[field_name][metric]}
         normalized = normalize_input(single)
-        _, metric_findings = verify_benchmark(normalized.benchmarks[0])
+        _, metric_findings = verify_benchmark(normalized.benchmarks[0], policy=policy)
         for finding in metric_findings:
             if finding.code in ("CONTRADICTORY_OK_TRUE", "CONTRADICTORY_OK_FALSE"):
                 findings.append(
@@ -246,6 +261,7 @@ def _check_mixed_claims(
 def _apply_claims(
     benchmarks: dict[str, dict[str, Any]],
     claims: dict[str, dict[str, bool | None]],
+    policy: Any = None,
 ) -> list[Finding]:
     """Map per-metric claims onto canonical benchmark claims and check mixed claims."""
     findings: list[Finding] = []
@@ -261,7 +277,7 @@ def _apply_claims(
         bench = benchmarks[name]
         bench["ok"] = all(value is True for value in values)
         if len(set(values)) > 1:
-            findings.extend(_check_mixed_claims(name, bench, metric_claims))
+            findings.extend(_check_mixed_claims(name, bench, metric_claims, policy))
     return findings
 
 
@@ -376,6 +392,7 @@ def parse_csv_report(
     text: str,
     *,
     metadata: dict[str, Any] | None = None,
+    policy: Any = None,
 ) -> tuple[dict[str, Any], list[Finding]]:
     """Parse CSV text into a canonical Guardian payload plus any per-row findings."""
     rows = _read_rows(text.removeprefix(chr(0xFEFF)))
@@ -396,7 +413,7 @@ def parse_csv_report(
         claim = row.get("claimed_ok", "")
         claims[name][row["metric"]] = _parse_bool(claim, line) if claim else None
 
-    findings = _apply_claims(benchmarks, claims)
+    findings = _apply_claims(benchmarks, claims, policy)
     payload: dict[str, Any] = {}
     if metadata is not None:
         payload.update(_validate_metadata(metadata))

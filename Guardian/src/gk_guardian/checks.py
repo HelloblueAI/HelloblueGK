@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 import hashlib
 import math
@@ -11,6 +12,14 @@ import re
 from typing import Any
 from urllib.parse import urlparse
 
+from .acceptance import (
+    AcceptanceCriterion,
+    benchmark_criteria,
+    benchmark_structure_findings,
+    compare_values,
+    resolve_units,
+    select_tolerance,
+)
 from .models import (
     EVIDENCE_HYBRID,
     EVIDENCE_PHYSICAL,
@@ -35,39 +44,6 @@ _HEX_SHORT_RE = re.compile(r"^[0-9a-fA-F]{7,39}$")
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 _REL_ERROR_EPSILON = 1e-6
-
-_UNIT_SUFFIXES: tuple[tuple[str, str], ...] = (
-    ("_m_s2", "m/s^2"),
-    ("_m2_s", "m^2/s"),
-    ("_m_s", "m/s"),
-    ("_gpa", "GPa"),
-    ("_mpa", "MPa"),
-    ("_kpa", "kPa"),
-    ("_pct", "%"),
-    ("_ratio", "dimensionless"),
-    ("_deg", "deg"),
-    ("_rad", "rad"),
-    ("_mm", "mm"),
-    ("_cm", "cm"),
-    ("_um", "um"),
-    ("_in", "in"),
-    ("_ft", "ft"),
-    ("_pa", "Pa"),
-    ("_kn", "kN"),
-    ("_nm", "N*m"),
-    ("_ms", "ms"),
-    ("_hz", "Hz"),
-    ("_kg", "kg"),
-    ("_kw", "kW"),
-    ("_m", "m"),
-    ("_n", "N"),
-    ("_k", "K"),
-    ("_c", "C"),
-    ("_s", "s"),
-    ("_g", "g"),
-    ("_w", "W"),
-    ("_j", "J"),
-)
 
 _KNOWN_SIMULATION_SOLVERS = frozenset(
     {
@@ -129,49 +105,10 @@ def is_finite_number(value: Any) -> bool:
     return math.isfinite(float(value))
 
 
-def _normalize_unit_label(label: str) -> str:
-    return label.strip().lower().replace(" ", "")
-
-
-def infer_unit_from_key(metric_key: str) -> str | None:
-    """Infer an unambiguous physical unit from a metric key suffix."""
-    lowered = metric_key.lower()
-    for suffix, unit in _UNIT_SUFFIXES:
-        if lowered.endswith(suffix):
-            return unit
-    return None
-
-
-def _resolve_metric_unit(
-    metric_key: str,
-    explicit_units: dict[str, Any],
-) -> tuple[str | None, str]:
-    inferred = infer_unit_from_key(metric_key)
-    raw_explicit = explicit_units.get(metric_key)
-    explicit = (
-        raw_explicit.strip()
-        if isinstance(raw_explicit, str) and raw_explicit.strip()
-        else None
-    )
-
-    if explicit and inferred:
-        if _normalize_unit_label(explicit) != _normalize_unit_label(inferred):
-            return f"{explicit} vs {inferred}", "conflict"
-        return explicit, "explicit"
-    if explicit:
-        return explicit, "explicit"
-    if inferred:
-        return inferred, "key_suffix"
-    return None, "missing"
-
-
 def is_ephemeral_path(raw_path: str) -> bool:
     """Return True when a path points to an ephemeral CI runner or OS temp directory."""
     lowered = raw_path.replace("\\", "/").lower()
     return any(marker in lowered for marker in _EPHEMERAL_PATH_MARKERS)
-
-
-_DIMENSIONLESS_UNIT_LABELS = frozenset({"dimensionless", "1", "-", "none", "unitless"})
 
 
 def _direct_error_metric_pairs(benchmark: NormalizedBenchmark) -> dict[str, str]:
@@ -207,6 +144,7 @@ def _verify_direct_error_metric(
     benchmark: NormalizedBenchmark,
     stem: str,
     error_key: str,
+    criterion: AcceptanceCriterion | None = None,
 ) -> tuple[MetricVerification, list[Finding], bool]:
     """Verify a direct dimensionless error/residual metric without inventing an analytical value."""
     findings: list[Finding] = []
@@ -214,39 +152,13 @@ def _verify_direct_error_metric(
     subject = f"{benchmark.name}.{stem}"
     metric_passed = True
 
-    unit, unit_source = _resolve_metric_unit(stem, benchmark.units)
-    if unit_source == "missing":
-        explicit_error_unit = benchmark.units.get(error_key)
-        if isinstance(explicit_error_unit, str) and explicit_error_unit.strip():
-            unit, unit_source = explicit_error_unit.strip(), "explicit"
-    if unit_source == "missing":
-        # A relative/L2 error is intentionally dimensionless.
-        unit, unit_source = "dimensionless", "direct_error_metric"
-    elif unit_source == "explicit" and _normalize_unit_label(unit or "") not in _DIMENSIONLESS_UNIT_LABELS:
+    unit, unit_source, unit_findings = resolve_units(
+        benchmark, stem, criterion=criterion, error_key=error_key
+    )
+    if unit_findings:
         metric_passed = False
-        issues.append(f"Direct error metric declares a non-dimensionless unit ({unit}).")
-        findings.append(
-            Finding(
-                code="UNIT_CONFLICT",
-                category="failed",
-                subject=subject,
-                message=(
-                    f"Direct error metric '{stem}' is dimensionless, but its declared unit "
-                    f"is '{unit}'."
-                ),
-            )
-        )
-    elif unit_source == "conflict":
-        metric_passed = False
-        issues.append(f"Conflicting unit declarations ({unit}).")
-        findings.append(
-            Finding(
-                code="UNIT_CONFLICT",
-                category="failed",
-                subject=subject,
-                message=f"Metric '{stem}' has conflicting unit declarations: {unit}.",
-            )
-        )
+        findings.extend(unit_findings)
+        issues.extend(f.message for f in unit_findings)
 
     measured_err: float | None = None
     raw_measured = benchmark.measured.get(error_key)
@@ -298,33 +210,11 @@ def _verify_direct_error_metric(
             )
         )
 
-    tol_val: float | None = None
-    if stem not in benchmark.tolerance:
+    tol_val, tolerance_findings = select_tolerance(benchmark, stem, criterion)
+    if tolerance_findings:
         metric_passed = False
-        issues.append("Missing tolerance threshold.")
-        findings.append(
-            Finding(
-                code="MISSING_TOLERANCE",
-                category="missing",
-                subject=subject,
-                message=f"Metric '{stem}' is missing from 'tolerance'.",
-            )
-        )
-    else:
-        raw_tol = benchmark.tolerance.get(stem)
-        if not is_finite_number(raw_tol) or float(raw_tol) <= 0.0:
-            metric_passed = False
-            issues.append(f"Invalid tolerance threshold: {raw_tol!r}.")
-            findings.append(
-                Finding(
-                    code="CORRUPTED_TOLERANCE",
-                    category="failed",
-                    subject=subject,
-                    message=f"Tolerance for '{stem}' must be a finite positive number, got {raw_tol!r}.",
-                )
-            )
-        else:
-            tol_val = float(raw_tol)
+        findings.extend(tolerance_findings)
+        issues.extend(f.message for f in tolerance_findings)
 
     if measured_err is not None and reported_err is not None:
         diff = abs(reported_err - measured_err)
@@ -352,12 +242,13 @@ def _verify_direct_error_metric(
                 )
             )
 
-    if tol_val is not None:
+    direct_limit = _direct_limit(tol_val, criterion)
+    if direct_limit is not None:
         for label, value in ((f"measured '{error_key}'", measured_err), ("reported relative_error", reported_err)):
-            if value is not None and value > tol_val:
+            if value is not None and value > direct_limit:
                 metric_passed = False
                 issues.append(
-                    f"{label} ({value * 100.0:.4f}%) exceeds tolerance ({tol_val * 100.0:.4f}%)."
+                    f"{label} ({value * 100.0:.4f}%) exceeds tolerance ({direct_limit * 100.0:.4f}%)."
                 )
                 findings.append(
                     Finding(
@@ -366,13 +257,13 @@ def _verify_direct_error_metric(
                         subject=subject,
                         message=(
                             f"Metric '{stem}' failed tolerance check: {label} "
-                            f"{value * 100.0:.4f}% > tolerance {tol_val * 100.0:.4f}%."
+                            f"{value * 100.0:.4f}% > tolerance {direct_limit * 100.0:.4f}%."
                         ),
-                        details={"error": value, "tolerance": tol_val},
+                        details={"error": value, "tolerance": direct_limit},
                     )
                 )
 
-    if metric_passed and measured_err is not None and reported_err is not None and tol_val is not None:
+    if metric_passed and measured_err is not None and reported_err is not None and direct_limit is not None:
         findings.append(
             Finding(
                 code="DIRECT_ERROR_METRIC_VERIFIED",
@@ -382,7 +273,7 @@ def _verify_direct_error_metric(
                     f"Independently verified direct error metric '{stem}' [dimensionless]: "
                     f"measured '{error_key}'={measured_err:.6g} agrees with reported "
                     f"relative_error={reported_err:.6g} ({reported_err * 100.0:.4f}%) <= "
-                    f"tolerance {tol_val * 100.0:.4f}%."
+                    f"tolerance {direct_limit * 100.0:.4f}%."
                 ),
             )
         )
@@ -399,14 +290,32 @@ def _verify_direct_error_metric(
         unit_source=unit_source,
         passed=metric_passed,
         issues=issues,
+        acceptance_source="auditor" if criterion is not None else "exporter",
+        absolute_tolerance=criterion.max_absolute_error if criterion is not None else None,
+        absolute_error=measured_err if criterion is not None else None,
     )
     return metric, findings, metric_passed
+
+
+def _direct_limit(
+    tolerance: float | None,
+    criterion: AcceptanceCriterion | None,
+) -> float | None:
+    if criterion is None:
+        return tolerance
+    limits = [
+        value
+        for value in (criterion.max_relative_error, criterion.max_absolute_error)
+        if value is not None
+    ]
+    return max(limits) if limits else None
 
 
 def _verify_direct_error_metrics(
     benchmark: NormalizedBenchmark,
     findings: list[Finding],
     metric_results: list[MetricVerification],
+    criteria: dict[str, AcceptanceCriterion] | None = None,
 ) -> tuple[set[str], bool]:
     """Verify every direct error metric; return the keys it consumed and whether all passed."""
     pairs = _direct_error_metric_pairs(benchmark)
@@ -414,7 +323,7 @@ def _verify_direct_error_metrics(
     all_passed = True
     for stem, error_key in sorted(pairs.items()):
         metric, direct_findings, direct_passed = _verify_direct_error_metric(
-            benchmark, stem, error_key
+            benchmark, stem, error_key, (criteria or {}).get(stem)
         )
         findings.extend(direct_findings)
         metric_results.append(metric)
@@ -423,8 +332,220 @@ def _verify_direct_error_metrics(
     return consumed, all_passed
 
 
+def _relative_error(measured: float, analytical: float) -> float | None:
+    if analytical == 0.0:
+        return 0.0 if measured == 0.0 else None
+    return abs(measured - analytical) / abs(analytical)
+
+
+def _verified_message(
+    key: str,
+    unit: str | None,
+    measured: float | None,
+    analytical: float | None,
+    relative_error: float | None,
+    tolerance: float | None,
+    criterion: AcceptanceCriterion | None,
+) -> str:
+    prefix = f"Independently verified '{key}' [{unit}]: measured={measured:.6g}, analytical={analytical:.6g}, "
+    use_absolute = (
+        criterion is not None
+        and criterion.max_absolute_error is not None
+        and measured is not None
+        and analytical is not None
+        and abs(measured - analytical) <= criterion.max_absolute_error
+    )
+    if use_absolute:
+        return (
+            prefix
+            + f"absolute error={abs(measured - analytical):.6g} {unit} <= "
+            + f"auditor absolute tolerance {criterion.max_absolute_error:.6g} {unit}."
+        )
+    source = "auditor tolerance" if criterion is not None else "tolerance"
+    return (
+        prefix
+        + f"recomputed error={relative_error * 100.0:.4f}% <= "
+        + f"{source} {tolerance * 100.0:.4f}%."
+    )
+
+
+def _enforce_benchmark_criteria(
+    benchmark: NormalizedBenchmark,
+    policy: Any,
+    criteria: dict[str, AcceptanceCriterion],
+    metrics: list[MetricVerification],
+    findings: list[Finding],
+    independent_ok: bool,
+) -> bool:
+    """Prevent metric success when auditor criteria are missing, invalid, or malformed."""
+    structural = benchmark_structure_findings(benchmark)
+    findings.extend(structural)
+    invalid_policy = policy is not None and bool(policy.parse_errors)
+    controlled = policy is not None and bool(policy.acceptance_criteria)
+
+    for index, metric in enumerate(metrics):
+        problem: Finding | None = None
+        source = metric.acceptance_source
+        if invalid_policy:
+            source = "invalid_policy"
+            problem = Finding(
+                code="ACCEPTANCE_POLICY_INVALID",
+                category="failed",
+                subject=f"{benchmark.name}.{metric.metric}",
+                message=(
+                    f"Metric '{metric.metric}' cannot be verified because the supplied "
+                    "auditor policy is invalid."
+                ),
+            )
+        elif controlled and metric.metric not in criteria:
+            source = "missing"
+            problem = Finding(
+                code="MISSING_ACCEPTANCE_CRITERIA",
+                category="failed",
+                subject=f"{benchmark.name}.{metric.metric}",
+                message=(
+                    f"The auditor policy declares acceptance criteria but none for "
+                    f"metric '{benchmark.name}.{metric.metric}'; exporter tolerances "
+                    "cannot fill this gap."
+                ),
+            )
+        elif structural:
+            problem = Finding(
+                code="INVALID_BENCHMARK_ACCEPTANCE_DATA",
+                category="failed",
+                subject=f"{benchmark.name}.{metric.metric}",
+                message=(
+                    f"Metric '{metric.metric}' cannot be verified because the benchmark "
+                    "contains malformed or untrusted unit or acceptance declarations."
+                ),
+            )
+        if problem is not None:
+            findings.append(problem)
+            metrics[index] = replace(
+                metric,
+                passed=False,
+                issues=[*metric.issues, problem.message],
+                acceptance_source=source,
+            )
+            independent_ok = False
+
+    failed_subjects = {
+        f"{m.benchmark}.{m.metric}" for m in metrics if not m.passed
+    }
+    findings[:] = [
+        f for f in findings
+        if not (
+            f.code in ("METRIC_VERIFIED", "DIRECT_ERROR_METRIC_VERIFIED")
+            and f.subject in failed_subjects
+        )
+    ]
+    if structural:
+        independent_ok = False
+    return independent_ok
+
+
+def _read_comparison_value(
+    benchmark: NormalizedBenchmark,
+    key: str,
+    values: dict[str, Any],
+    kind: str,
+) -> tuple[float | None, list[Finding]]:
+    subject = f"{benchmark.name}.{key}"
+    if key not in values:
+        return None, [Finding(
+            code=f"MISSING_{kind.upper()}_VALUE",
+            category="missing",
+            subject=subject,
+            message=f"Metric '{key}' is missing from '{kind}'.",
+        )]
+    raw = values.get(key)
+    if not is_finite_number(raw):
+        return None, [Finding(
+            code=f"CORRUPTED_{kind.upper()}_VALUE",
+            category="failed",
+            subject=subject,
+            message=f"{kind.capitalize()} value for '{key}' is not a finite number: {raw!r}.",
+        )]
+    return float(raw), []
+
+
+def _comparison_value_issues(benchmark: NormalizedBenchmark, key: str) -> list[str]:
+    issues: list[str] = []
+    for kind, values, missing in (
+        ("measured", benchmark.measured, "Missing measured value."),
+        ("analytical", benchmark.analytical, "Missing analytical reference value."),
+    ):
+        if key not in values:
+            issues.append(missing)
+        elif not is_finite_number(values.get(key)):
+            issues.append(f"Corrupted {kind} value: {values.get(key)!r}.")
+    return issues
+
+
+def _check_reported_errors(
+    benchmark: NormalizedBenchmark,
+    key: str,
+    measured_val: float | None,
+    analytical_val: float | None,
+) -> tuple[float | None, float | None, list[Finding], list[str]]:
+    raw_reported_err = benchmark.relative_error.get(key)
+    reported_err_val: float | None = None
+    recomputed_err_val: float | None = None
+    findings: list[Finding] = []
+    issues: list[str] = []
+
+    if key in benchmark.relative_error:
+        if not is_finite_number(raw_reported_err) or float(raw_reported_err) < 0.0:
+            issues.append(f"Corrupted reported relative_error: {raw_reported_err!r}.")
+            findings.append(
+                Finding(
+                    code="CORRUPTED_REPORTED_ERROR",
+                    category="failed",
+                    subject=f"{benchmark.name}.{key}",
+                    message=(
+                        f"Reported relative_error for '{key}' must be a finite "
+                        f"non-negative number, got {raw_reported_err!r}."
+                    ),
+                )
+            )
+        else:
+            reported_err_val = float(raw_reported_err)
+
+    if measured_val is not None and analytical_val is not None:
+        recomputed_err_val = _relative_error(measured_val, analytical_val)
+
+    if recomputed_err_val is not None and reported_err_val is not None:
+        diff = abs(reported_err_val - recomputed_err_val)
+        allowed = _REL_ERROR_EPSILON * max(1.0, abs(recomputed_err_val))
+        if diff > allowed:
+            issues.append(
+                f"Reported relative_error ({reported_err_val:.6g}) disagrees with "
+                f"recomputed error ({recomputed_err_val:.6g})."
+            )
+            findings.append(
+                Finding(
+                    code="REPORTED_ERROR_MISMATCH",
+                    category="failed",
+                    subject=f"{benchmark.name}.{key}",
+                    message=(
+                        f"Reported relative_error ({reported_err_val:.8g}) contradicts "
+                        f"independently recomputed error ({recomputed_err_val:.8g})."
+                    ),
+                    details={
+                        "reported": reported_err_val,
+                            "recomputed": recomputed_err_val,
+                            "difference": diff,
+                        },
+                    )
+                )
+
+    return reported_err_val, recomputed_err_val, findings, issues
+
+
 def verify_benchmark(
     benchmark: NormalizedBenchmark,
+    *,
+    policy: Any = None,
 ) -> tuple[BenchmarkVerification, list[Finding]]:
     """Independently verify metrics, error math, units, consistency, and claimed ok flag."""
     findings: list[Finding] = []
@@ -439,6 +560,7 @@ def verify_benchmark(
     )
 
     independent_ok = True
+    criteria = benchmark_criteria(benchmark, policy)
 
     if not all_keys:
         independent_ok = False
@@ -452,7 +574,7 @@ def verify_benchmark(
         )
 
     direct_error_keys, direct_ok = _verify_direct_error_metrics(
-        benchmark, findings, metric_results
+        benchmark, findings, metric_results, criteria
     )
     if not direct_ok:
         independent_ok = False
@@ -463,219 +585,84 @@ def verify_benchmark(
         issues: list[str] = []
         raw_measured = benchmark.measured.get(key)
         raw_analytical = benchmark.analytical.get(key)
-        raw_reported_err = benchmark.relative_error.get(key)
-        raw_tol = benchmark.tolerance.get(key)
+        criterion = criteria.get(key)
 
-        unit, unit_source = _resolve_metric_unit(key, benchmark.units)
-        if unit_source == "missing":
-            findings.append(
-                Finding(
-                    code="MISSING_UNIT",
-                    category="missing",
-                    subject=f"{benchmark.name}.{key}",
-                    message=(
-                        f"Metric '{key}' has no explicit unit metadata and no "
-                        "recognized unit suffix."
-                    ),
-                )
-            )
-        elif unit_source == "conflict":
-            independent_ok = False
-            issues.append(f"Conflicting unit declarations ({unit}).")
-            findings.append(
-                Finding(
-                    code="UNIT_CONFLICT",
-                    category="failed",
-                    subject=f"{benchmark.name}.{key}",
-                    message=f"Metric '{key}' has conflicting unit declarations: {unit}.",
-                )
-            )
+        unit, unit_source, unit_findings = resolve_units(
+            benchmark, key, criterion=criterion
+        )
+        findings.extend(unit_findings)
+        issues.extend(f.message for f in unit_findings)
 
         measured_val: float | None = None
         analytical_val: float | None = None
-        reported_err_val: float | None = None
-        recomputed_err_val: float | None = None
         tol_val: float | None = None
         metric_passed = True
 
-        if key not in benchmark.measured:
+        measured_val, measured_findings = _read_comparison_value(
+            benchmark, key, benchmark.measured, "measured"
+        )
+        analytical_val, analytical_findings = _read_comparison_value(
+            benchmark, key, benchmark.analytical, "analytical"
+        )
+        value_findings = measured_findings + analytical_findings
+        if value_findings:
             metric_passed = False
-            issues.append("Missing measured value.")
-            findings.append(
-                Finding(
-                    code="MISSING_MEASURED_VALUE",
-                    category="missing",
-                    subject=f"{benchmark.name}.{key}",
-                    message=f"Metric '{key}' is missing from 'measured'.",
-                )
-            )
-        elif not is_finite_number(raw_measured):
-            metric_passed = False
-            issues.append(f"Corrupted measured value: {raw_measured!r}.")
-            findings.append(
-                Finding(
-                    code="CORRUPTED_MEASURED_VALUE",
-                    category="failed",
-                    subject=f"{benchmark.name}.{key}",
-                    message=f"Measured value for '{key}' is not a finite number: {raw_measured!r}.",
-                )
-            )
-        else:
-            measured_val = float(raw_measured)
+            findings.extend(value_findings)
+            issues.extend(_comparison_value_issues(benchmark, key))
 
-        if key not in benchmark.analytical:
+        tol_val, tolerance_findings = select_tolerance(benchmark, key, criterion)
+        if tolerance_findings:
             metric_passed = False
-            issues.append("Missing analytical reference value.")
-            findings.append(
-                Finding(
-                    code="MISSING_ANALYTICAL_VALUE",
-                    category="missing",
-                    subject=f"{benchmark.name}.{key}",
-                    message=f"Metric '{key}' is missing from 'analytical'.",
-                )
-            )
-        elif not is_finite_number(raw_analytical):
-            metric_passed = False
-            issues.append(f"Corrupted analytical value: {raw_analytical!r}.")
-            findings.append(
-                Finding(
-                    code="CORRUPTED_ANALYTICAL_VALUE",
-                    category="failed",
-                    subject=f"{benchmark.name}.{key}",
-                    message=f"Analytical value for '{key}' is not a finite number: {raw_analytical!r}.",
-                )
-            )
-        else:
-            analytical_val = float(raw_analytical)
+            findings.extend(tolerance_findings)
+            issues.extend(f.message for f in tolerance_findings)
 
-        if key not in benchmark.tolerance:
+        reported_err_val, recomputed_err_val, error_findings, error_issues = (
+            _check_reported_errors(benchmark, key, measured_val, analytical_val)
+        )
+        if error_findings:
             metric_passed = False
-            issues.append("Missing tolerance threshold.")
-            findings.append(
-                Finding(
-                    code="MISSING_TOLERANCE",
-                    category="missing",
-                    subject=f"{benchmark.name}.{key}",
-                    message=f"Metric '{key}' is missing from 'tolerance'.",
-                )
-            )
-        elif not is_finite_number(raw_tol) or float(raw_tol) <= 0.0:
-            metric_passed = False
-            issues.append(f"Invalid tolerance threshold: {raw_tol!r}.")
-            findings.append(
-                Finding(
-                    code="CORRUPTED_TOLERANCE",
-                    category="failed",
-                    subject=f"{benchmark.name}.{key}",
-                    message=f"Tolerance for '{key}' must be a finite positive number, got {raw_tol!r}.",
-                )
-            )
-        else:
-            tol_val = float(raw_tol)
+            findings.extend(error_findings)
+            issues.extend(error_issues)
 
-        if key in benchmark.relative_error:
-            if not is_finite_number(raw_reported_err) or float(raw_reported_err) < 0.0:
-                metric_passed = False
-                issues.append(f"Corrupted reported relative_error: {raw_reported_err!r}.")
-                findings.append(
-                    Finding(
-                        code="CORRUPTED_REPORTED_ERROR",
-                        category="failed",
-                        subject=f"{benchmark.name}.{key}",
-                        message=(
-                            f"Reported relative_error for '{key}' must be a finite "
-                            f"non-negative number, got {raw_reported_err!r}."
-                        ),
-                    )
-                )
-            else:
-                reported_err_val = float(raw_reported_err)
-
+        comparison_ok = False
         if measured_val is not None and analytical_val is not None:
-            if analytical_val == 0.0:
-                if measured_val == 0.0:
-                    recomputed_err_val = 0.0
-                else:
-                    metric_passed = False
-                    issues.append("Analytical reference is 0 while measured value is non-zero.")
-                    findings.append(
-                        Finding(
-                            code="ZERO_ANALYTICAL_BASELINE",
-                            category="failed",
-                            subject=f"{benchmark.name}.{key}",
-                            message=(
-                                f"Cannot compute relative error for '{key}': analytical "
-                                f"value is 0.0 while measured is {measured_val}."
-                            ),
-                        )
-                    )
-            else:
-                recomputed_err_val = abs(measured_val - analytical_val) / abs(analytical_val)
-
-        if recomputed_err_val is not None and reported_err_val is not None:
-            diff = abs(reported_err_val - recomputed_err_val)
-            allowed = _REL_ERROR_EPSILON * max(1.0, abs(recomputed_err_val))
-            if diff > allowed:
+            comparison_ok, comparison_findings = compare_values(
+                subject=f"{benchmark.name}.{key}",
+                key=key,
+                measured=measured_val,
+                analytical=analytical_val,
+                relative_error=recomputed_err_val,
+                tolerance=tol_val,
+                criterion=criterion,
+                unit=unit,
+            )
+            if comparison_findings:
+                findings.extend(comparison_findings)
+                issues.extend(f.message for f in comparison_findings)
+            if not comparison_ok:
                 metric_passed = False
-                issues.append(
-                    f"Reported relative_error ({reported_err_val:.6g}) disagrees with "
-                    f"recomputed error ({recomputed_err_val:.6g})."
-                )
-                findings.append(
-                    Finding(
-                        code="REPORTED_ERROR_MISMATCH",
-                        category="failed",
-                        subject=f"{benchmark.name}.{key}",
-                        message=(
-                            f"Reported relative_error ({reported_err_val:.8g}) contradicts "
-                            f"independently recomputed error ({recomputed_err_val:.8g})."
-                        ),
-                        details={
-                            "reported": reported_err_val,
-                            "recomputed": recomputed_err_val,
-                            "difference": diff,
-                        },
-                    )
-                )
+        missing_unit_only = (
+            metric_passed
+            and comparison_ok
+            and bool(unit_findings)
+            and all(f.category == "missing" for f in unit_findings)
+        )
+        if unit_findings:
+            metric_passed = False
 
-        if recomputed_err_val is not None and tol_val is not None:
-            if recomputed_err_val > tol_val:
-                metric_passed = False
-                issues.append(
-                    f"Recomputed error ({recomputed_err_val * 100.0:.4f}%) exceeds "
-                    f"tolerance ({tol_val * 100.0:.4f}%)."
-                )
-                findings.append(
-                    Finding(
-                        code="TOLERANCE_EXCEEDED",
-                        category="failed",
-                        subject=f"{benchmark.name}.{key}",
-                        message=(
-                            f"Metric '{key}' failed tolerance check: recomputed error "
-                            f"{recomputed_err_val * 100.0:.4f}% > tolerance {tol_val * 100.0:.4f}%."
-                        ),
-                        details={
-                            "recomputed_relative_error": recomputed_err_val,
-                            "tolerance": tol_val,
-                        },
-                    )
-                )
-
-        if metric_passed and recomputed_err_val is not None and tol_val is not None:
-            unit_note = f" [{unit}]" if unit else " [unit missing]"
+        if metric_passed and comparison_ok:
             findings.append(
                 Finding(
                     code="METRIC_VERIFIED",
                     category="passed",
                     subject=f"{benchmark.name}.{key}",
-                    message=(
-                        f"Independently verified '{key}'{unit_note}: measured={measured_val:.6g}, "
-                        f"analytical={analytical_val:.6g}, recomputed error="
-                        f"{recomputed_err_val * 100.0:.4f}% <= tolerance {tol_val * 100.0:.4f}%."
+                    message=_verified_message(
+                        key, unit, measured_val, analytical_val,
+                        recomputed_err_val, tol_val, criterion,
                     ),
                 )
             )
-        else:
+        elif not missing_unit_only:
             independent_ok = False
 
         metric_results.append(
@@ -691,10 +678,25 @@ def verify_benchmark(
                 unit_source=unit_source,
                 passed=metric_passed,
                 issues=issues,
+                acceptance_source="auditor" if criterion is not None else "exporter",
+                absolute_tolerance=(
+                    criterion.max_absolute_error if criterion is not None else None
+                ),
+                absolute_error=(
+                    abs(measured_val - analytical_val)
+                    if criterion is not None
+                    and measured_val is not None
+                    and analytical_val is not None
+                    else None
+                ),
             )
         )
 
-    # Internal mathematical decomposition check (e.g., Timoshenko = Euler-Bernoulli + shear)
+    independent_ok = _enforce_benchmark_criteria(
+        benchmark, policy, criteria, metric_results, findings, independent_ok
+    )
+
+    # Internal mathematical decomposition check    # Internal mathematical decomposition check (e.g., Timoshenko = Euler-Bernoulli + shear)
     eb_raw = benchmark.details.get("euler_bernoulli_deflection_mm")
     shear_raw = benchmark.details.get("shear_deflection_mm")
     tip_analytical_raw = benchmark.analytical.get("tip_deflection_mm")

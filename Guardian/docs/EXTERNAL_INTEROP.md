@@ -117,6 +117,7 @@ Surrounding whitespace in cells is ignored. Columns may appear in any order.
 | `solver` | No | Producing tool name; consistent across rows of the same benchmark. |
 | `solver_version` | No | Producing tool version; consistent across rows of the same benchmark. |
 | `evidence_type` | No | Evidence classification; consistent across rows of the same benchmark. |
+| `measured_unit`, `analytical_unit`, `reference_unit` | No | Separate unit declarations; each must agree with `unit`. |
 
 Guardian rejects the entire CSV if it is empty or has no data rows; lacks a
 required column; has duplicate or unsupported columns; contains a row with too
@@ -153,7 +154,9 @@ A policy is a JSON object supplied by the auditor:
 
 | Field | Meaning |
 | --- | --- |
-| `policy_version`, `name`, `description` | Descriptive information; not requirements. |
+| `policy_version` | Optional non-empty string identifying the policy version; recorded as `unversioned` if omitted. |
+| `name`, `description` | Descriptive information; not requirements. |
+| `acceptance_criteria` | Auditor-controlled tolerances and expected units per benchmark and metric. See below. |
 | `required_evidence_types` | Allowed classifications. |
 | `required_provenance_fields` | Required fields from `git.commit_sha`, `ci.run_url`, `generated_at_utc`, `environment.host`, and `environment.solver`. |
 | `optional_provenance_fields` | Provenance fields that the auditor explicitly declares unnecessary, for example `ci.run_url` for an offline run. Only absence is waived; supplied but invalid values still fail. A field cannot be both required and optional. |
@@ -194,8 +197,7 @@ removing a metric does not restore completeness.
 
 The field must be an object with non-empty benchmark names, and each value must
 be a non-empty list of non-empty metric-name strings. Surrounding whitespace in
-policy names is ignored. Malformed declarations, including duplicate JSON keys for this field or its
-benchmarks in a policy file, produce `INVALID_POLICY`,
+policy names is ignored. Malformed declarations, including duplicate JSON keys anywhere in a policy file, produce `INVALID_POLICY`,
 making the overall verdict `FAILED` and completeness `UNVERIFIED`.
 A policy containing only `required_metrics` is an active policy. Omitting the
 field preserves the behavior of existing policies; an empty object `{}`
@@ -204,6 +206,91 @@ completeness remains `UNVERIFIED`.
 
 By default, Guardian requires all five provenance fields. Only an explicit
 auditor policy can make a provenance field optional.
+
+### Auditor-controlled acceptance criteria
+
+The auditor supplies the policy independently of the submitted report. Add
+`acceptance_criteria` to define authoritative limits for each benchmark and metric:
+
+```json
+{
+  "policy_version": "1.1.0",
+  "acceptance_criteria": {
+    "simply_supported_steel_beam": {
+      "midspan_deflection_mm": {
+        "max_relative_error": 0.005,
+        "expected_unit": "mm"
+      },
+      "residual_force": {
+        "max_absolute_error": 0.001,
+        "expected_unit": "N"
+      }
+    }
+  }
+}
+```
+
+Each criterion requires `expected_unit` and at least one of `max_relative_error`
+(a fraction) or `max_absolute_error` (expressed in `expected_unit`). Tolerances must
+be finite positive numbers. Unknown fields, empty criteria, and units that
+contradict the metric name make the policy invalid (`INVALID_POLICY`, overall
+verdict `FAILED`, completeness `UNVERIFIED`).
+
+When a policy declares `acceptance_criteria`, every submitted metric must have a
+criterion, and every criterion must match a submitted metric. There is no fallback
+to exporter tolerances for an uncovered metric. The report may omit its own
+tolerance in JSON when the auditor supplies a criterion. If the report declares a
+relative tolerance looser than the auditor's, Guardian reports
+`CONTRADICTORY_TOLERANCE` and still evaluates the metric using the auditor's limits.
+A unit that differs from `expected_unit` produces `UNIT_CONFLICT`.
+
+For compatibility, a report with no policy, or a policy that omits
+`acceptance_criteria`, still uses the exporter's tolerances. The report records
+`acceptance_criteria_source` as `exporter` in that case and as `auditor` when the
+policy defines criteria. Exporter-supplied relative tolerances must be below
+**1.0 (100%)**; for example, 5% is written as `0.05`. Values of 1.0 or greater fail
+unless the auditor explicitly defines a relative tolerance at least that large.
+This applies to direct error metrics as well.
+
+#### Absolute and relative errors
+
+A metric passes when its absolute error is within the auditor's
+`max_absolute_error`, or its relative error is within the applicable relative
+tolerance. An absolute tolerance also handles a zero or near-zero reference value.
+Without an absolute tolerance, a non-zero measurement against a zero reference
+still fails with `ZERO_ANALYTICAL_BASELINE`.
+
+Opposite signs fail with `SIGN_FLIP`, unless the auditor's absolute tolerance
+covers the difference. The optional `allow_sign_flip` field accepts only `false`.
+Celsius and Fahrenheit temperatures (`C`, `°C`, `degC`, `F`, `°F`, `degF`) require an
+auditor-defined `max_absolute_error` and cannot use relative tolerance. Kelvin and
+Rankine support either type of tolerance.
+
+#### Units
+
+`Guardian/src/gk_guardian/units.py` defines the case-sensitive registry of supported
+SI and engineering units. Only registered spellings and explicit aliases are
+accepted: `N.m` and `N·m` are equivalent to `N*m`, while `mN` and `MN`, `MPa` and
+`mpa`, and `mm` and `Mm` are distinct. Placeholders such as `TBD`, `N/A`, and `units`
+are rejected. Guardian does not convert values between different units.
+
+JSON benchmarks may also declare `measured_units`, `analytical_units`, and
+`reference_units` (or the singular forms `measured_unit`, `analytical_unit`, and
+`reference_unit`), each mapping metric names to units. CSV supports the optional
+columns `measured_unit`, `analytical_unit`, and `reference_unit`. All declarations,
+including both fields of a direct error metric, must agree. A metric with a
+missing, invalid, or conflicting unit is never marked as passed and does not
+produce `METRIC_VERIFIED` or `DIRECT_ERROR_METRIC_VERIFIED`.
+
+#### Policy identity
+
+`policy_version` must be a non-empty string if provided. If it is omitted, Guardian
+records `unversioned`. `policy_sha256` is the SHA-256 of the exact policy file bytes.
+For an in-memory policy, it is the SHA-256 of UTF-8 JSON with sorted keys and no
+insignificant whitespace. Both values appear in the JSON and Markdown reports;
+they are `null` when no policy is supplied. The hash identifies the policy but does
+not by itself authenticate who selected it. Duplicate keys at any level of a
+policy file make the policy invalid.
 
 ## Three separate assessments
 
