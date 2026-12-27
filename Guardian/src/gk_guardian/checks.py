@@ -4,14 +4,21 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
-import hashlib
 import math
 import os
 from pathlib import Path
 import re
+import stat
 from typing import Any
 from urllib.parse import urlparse
 
+from .artifact_safety import ManifestGuard, failure as artifact_failure
+from .io_safety import (
+    MAX_DIRECTORY_ENTRIES,
+    InputSafetyError,
+    canonical_relative_path,
+    validate_filesystem_path,
+)
 from .acceptance import (
     AcceptanceCriterion,
     benchmark_criteria,
@@ -102,7 +109,10 @@ def is_finite_number(value: Any) -> bool:
         return False
     if not isinstance(value, (int, float)):
         return False
-    return math.isfinite(float(value))
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
 
 
 def is_ephemeral_path(raw_path: str) -> bool:
@@ -1413,14 +1423,6 @@ def verify_provenance(
     return checks, findings
 
 
-def _compute_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _manifest_entry_path(item: dict[str, Any]) -> tuple[Any, str | None]:
     """Return the manifest path from 'path' or Phase 5.1 'relative_path'.
 
@@ -1438,10 +1440,8 @@ def _manifest_entry_path(item: dict[str, Any]) -> tuple[Any, str | None]:
             and path_val.strip()
             and rel_val.strip()
         ):
-            left = path_val.strip().replace("\\", "/")
-            right = rel_val.strip().replace("\\", "/")
-            left_norm = _normalize_rel_path(left) or left
-            right_norm = _normalize_rel_path(right) or right
+            left_norm = path_val
+            right_norm = rel_val
             if left_norm != right_norm:
                 return (
                     path_val,
@@ -1472,11 +1472,17 @@ def verify_artifacts(
     *,
     artifacts_dir: str | Path | None = None,
     require_complete_directory_coverage: bool = True,
+    require_full_artifacts_scan: bool = False,
 ) -> tuple[list[ArtifactAuditEntry], list[Finding]]:
     """Audit artifact manifests, SHA-256 integrity, and unavailable/ephemeral source paths."""
     entries: list[ArtifactAuditEntry] = []
     findings: list[Finding] = []
-    base_dir = Path(artifacts_dir).resolve() if artifacts_dir is not None else None
+    base_dir = (
+        validate_filesystem_path(artifacts_dir).resolve()
+        if artifacts_dir is not None
+        else None
+    )
+    guard = ManifestGuard(base_dir)
 
     manifest_declared = bool(data.artifacts)
     if manifest_declared:
@@ -1527,7 +1533,9 @@ def verify_artifacts(
                 )
                 continue
 
-            rel_path = rel_path_raw.strip()
+            rel_path = rel_path_raw
+            if guard.reject(item, rel_path, entries, findings):
+                continue
             if not isinstance(sha_raw, str) or not _SHA256_RE.match(sha_raw.strip()):
                 entries.append(
                     ArtifactAuditEntry(
@@ -1643,8 +1651,22 @@ def verify_artifacts(
                 )
                 continue
 
+            try:
+                actual_sha, actual_size = guard.read(resolved)
+            except InputSafetyError as exc:
+                artifact_failure(
+                    item, rel_path, exc.code, f"Artifact '{rel_path}': {exc}", entries, findings
+                )
+                continue
+            except OSError as exc:
+                artifact_failure(
+                    item, rel_path, "ARTIFACT_READ_ERROR",
+                    f"Artifact '{rel_path}' could not be read: {exc.strerror or type(exc).__name__}.",
+                    entries, findings,
+                )
+                continue
+
             if size_raw is not None:
-                actual_size = resolved.stat().st_size
                 if isinstance(size_raw, bool) or not isinstance(size_raw, int) or actual_size != size_raw:
                     entries.append(
                         ArtifactAuditEntry(
@@ -1669,7 +1691,6 @@ def verify_artifacts(
                     )
                     continue
 
-            actual_sha = _compute_sha256(resolved)
             if actual_sha != expected_sha:
                 entries.append(
                     ArtifactAuditEntry(
@@ -1782,20 +1803,46 @@ def verify_artifacts(
             require_complete_directory_coverage=require_complete_directory_coverage,
         )
 
+    if require_full_artifacts_scan:
+        _audit_full_artifacts_directory(entries, findings, base_dir)
+
     return entries, findings
 
 
+def _audit_full_artifacts_directory(
+    entries: list[ArtifactAuditEntry],
+    findings: list[Finding],
+    base_dir: Path | None,
+) -> None:
+    """Scan the entire artifacts directory because the auditor policy requires it."""
+    if base_dir is None or not base_dir.is_dir():
+        findings.append(
+            Finding(
+                code="UNVERIFIED_DIRECTORY_CONTENTS",
+                category="missing",
+                subject="policy.artifacts_dir",
+                message=(
+                    "Auditor policy requires a full scan of --artifacts-dir, but that "
+                    "directory was not supplied or is not an accessible directory."
+                ),
+            )
+        )
+        return
+    _audit_directory_reference(
+        "policy",
+        "artifacts_dir",
+        str(base_dir),
+        manifest=list(entries),
+        entries=entries,
+        findings=findings,
+        base_dir=base_dir,
+        require_complete_directory_coverage=True,
+    )
+
+
 def _normalize_rel_path(raw: str) -> str | None:
-    """Normalize a relative path string; return None when it traverses upward or is absolute."""
-    text = raw.strip().replace("\\", "/")
-    if not text or text.startswith("/"):
-        return None
-    parts = [part for part in text.split("/") if part not in ("", ".")]
-    if any(part == ".." for part in parts):
-        return None
-    if not parts:
-        return None
-    return "/".join(parts)
+    """Return a canonical POSIX relative path, or None for unsafe or aliased paths."""
+    return canonical_relative_path(raw)
 
 
 def _is_absolute_ref(raw: str) -> bool:
@@ -1807,10 +1854,10 @@ def _safe_resolve_under(base: Path, rel: str) -> Path | None:
     normalized = _normalize_rel_path(rel)
     if normalized is None:
         return None
-    resolved = (base / normalized).resolve()
     try:
+        resolved = (base / normalized).resolve()
         resolved.relative_to(base)
-    except ValueError:
+    except (OSError, ValueError, RuntimeError):
         return None
     return resolved
 
@@ -1927,48 +1974,165 @@ def _is_directory_reference(
     return False
 
 
+def _relative_display(path: str | Path | None, root: Path) -> str:
+    if path is None:
+        return "."
+    try:
+        return Path(path).relative_to(root).as_posix()
+    except ValueError:
+        return Path(path).name or "."
+
+
 def _walk_directory_files(
     dir_resolved: Path,
     *,
     base_dir: Path,
+    errors: list[str] | None = None,
 ) -> tuple[list[Path], list[str]]:
-    """Collect all regular files under dir_resolved and flag symlinks escaping the directory."""
+    """Collect directory files and flag unsafe symlinks; traversal errors are never ignored."""
     files: list[Path] = []
     unsafe_symlinks: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(dir_resolved, followlinks=False):
+    collected = errors if errors is not None else []
+    count = 0
+
+    def on_error(exc: OSError) -> None:
+        location = _relative_display(exc.filename, dir_resolved)
+        reason = exc.strerror or type(exc).__name__
+        collected.append(f"{location}: {reason}")
+
+    for dirpath, dirnames, filenames in os.walk(
+        dir_resolved, onerror=on_error, followlinks=False
+    ):
         current = Path(dirpath)
+        count += len(dirnames) + len(filenames)
+        if count > MAX_DIRECTORY_ENTRIES:
+            collected.append(
+                f"Directory scan exceeds the limit of {MAX_DIRECTORY_ENTRIES} entries."
+            )
+            break
         dirnames.sort()
         filenames.sort()
         for name in list(dirnames):
             full = current / name
             if full.is_symlink():
                 dirnames.remove(name)
-                try:
-                    target = full.resolve()
-                    target.relative_to(dir_resolved)
-                    target.relative_to(base_dir)
-                except (OSError, ValueError):
-                    unsafe_symlinks.append(full.relative_to(dir_resolved).as_posix())
-                    continue
-                if not target.exists():
-                    unsafe_symlinks.append(full.relative_to(dir_resolved).as_posix())
+                _check_walk_link(full, dir_resolved, base_dir, unsafe_symlinks, directory=True)
         for name in filenames:
             full = current / name
             if full.is_symlink():
-                try:
-                    target = full.resolve()
-                    target.relative_to(dir_resolved)
-                    target.relative_to(base_dir)
-                except (OSError, ValueError):
-                    unsafe_symlinks.append(full.relative_to(dir_resolved).as_posix())
-                    continue
-                if not target.is_file():
-                    unsafe_symlinks.append(full.relative_to(dir_resolved).as_posix())
-                    continue
-                files.append(target)
+                target = _check_walk_link(
+                    full, dir_resolved, base_dir, unsafe_symlinks, directory=False
+                )
+                if target is not None:
+                    files.append(target)
             else:
                 files.append(full.resolve())
+    if errors is None and collected:
+        raise InputSafetyError(
+            "Directory traversal failed: " + "; ".join(collected[:10]),
+            "DIRECTORY_TRAVERSAL_ERROR",
+        )
     return sorted(set(files)), sorted(set(unsafe_symlinks))
+
+
+def _check_walk_link(
+    full: Path,
+    dir_resolved: Path,
+    base_dir: Path,
+    unsafe_symlinks: list[str],
+    *,
+    directory: bool,
+) -> Path | None:
+    try:
+        target = full.resolve()
+        target.relative_to(dir_resolved)
+        target.relative_to(base_dir)
+        safe = target.exists() if directory else target.is_file()
+    except (OSError, ValueError, RuntimeError):
+        safe = False
+    if not safe:
+        unsafe_symlinks.append(full.relative_to(dir_resolved).as_posix())
+        return None
+    return target
+
+
+def _directory_special_findings(
+    disk_files: list[Path],
+    *,
+    base_dir: Path,
+    subject: str,
+) -> list[Finding]:
+    findings: list[Finding] = []
+    for path in disk_files:
+        try:
+            info = os.lstat(path)
+        except OSError as exc:
+            findings.append(
+                Finding(
+                    code="DIRECTORY_TRAVERSAL_ERROR",
+                    category="missing",
+                    subject=subject,
+                    message=(
+                        f"Could not inspect directory entry '{_relative_display(path, base_dir)}': "
+                        f"{exc.strerror or type(exc).__name__}."
+                    ),
+                )
+            )
+            continue
+        if stat.S_ISREG(info.st_mode) and info.st_nlink != 1:
+            findings.append(
+                Finding(
+                    code="ARTIFACT_HARDLINK_REJECTED",
+                    category="failed",
+                    subject=subject,
+                    message=(
+                        f"Directory entry '{_relative_display(path, base_dir)}' is a hard-linked "
+                        "file and was rejected."
+                    ),
+                )
+            )
+    return findings
+
+
+def _record_traversal_errors(
+    bench_name: str,
+    role: str,
+    ref_path: str,
+    errors: list[str],
+    entries: list[ArtifactAuditEntry],
+    findings: list[Finding],
+) -> None:
+    subject = f"{bench_name}.{role}"
+    message = (
+        f"Source directory '{role}' ('{ref_path}') could not be fully scanned: "
+        + "; ".join(errors[:10])
+        + "."
+    )
+    entries.append(
+        ArtifactAuditEntry(
+            benchmark=bench_name,
+            role=role,
+            path=ref_path,
+            status=STATUS_MISSING,
+            message=message,
+        )
+    )
+    findings.append(
+        Finding(
+            code="DIRECTORY_TRAVERSAL_ERROR",
+            category="missing",
+            subject=subject,
+            message=message,
+        )
+    )
+    findings.append(
+        Finding(
+            code="INCOMPLETE_DIRECTORY_COVERAGE",
+            category="missing",
+            subject=subject,
+            message="Directory coverage is incomplete because traversal did not finish.",
+        )
+    )
 
 
 def _resolve_referenced_directory(
@@ -2154,7 +2318,18 @@ def _audit_directory_reference(
             )
         return
 
-    disk_files, unsafe_symlinks = _walk_directory_files(dir_resolved, base_dir=base_dir)
+    traversal_errors: list[str] = []
+    disk_files, unsafe_symlinks = _walk_directory_files(
+        dir_resolved, base_dir=base_dir, errors=traversal_errors
+    )
+    if traversal_errors:
+        _record_traversal_errors(
+            bench_name, role, ref_path, traversal_errors, entries, findings
+        )
+        return
+    findings.extend(
+        _directory_special_findings(disk_files, base_dir=base_dir, subject=subject)
+    )
     if unsafe_symlinks:
         sample = ", ".join(unsafe_symlinks[:10])
         entries.append(

@@ -9,14 +9,23 @@ from __future__ import annotations
 
 import csv
 import io
-import json
-import math
 from pathlib import Path
 import re
 from typing import Any
 
 from .adapters import normalize_input
 from .checks import verify_benchmark
+from .io_safety import (
+    MAX_CSV_COLUMNS,
+    MAX_CSV_FIELD_CHARS,
+    MAX_CSV_ROWS,
+    MAX_METADATA_BYTES,
+    MAX_REPORT_BYTES,
+    InputSafetyError,
+    parse_finite_float,
+    parse_json,
+    read_regular_file,
+)
 from .models import Finding
 
 CSV_FORMAT_VERSION = "1.0.0"
@@ -92,13 +101,13 @@ def _parse_number(value: str, column: str, line: int) -> float:
             "INVALID_CSV_NUMBER",
             f"CSV line {line}: column '{column}' must be a finite number, got {value!r}.",
         )
-    number = float(value)
-    if not math.isfinite(number):
+    try:
+        return parse_finite_float(value)
+    except InputSafetyError as exc:
         raise _fail(
             "INVALID_CSV_NUMBER",
-            f"CSV line {line}: column '{column}' must be a finite number, got {value!r}.",
-        )
-    return number
+            f"CSV line {line}: column '{column}' must be a finite number, got {value!r}: {exc}",
+        ) from exc
 
 
 def _parse_bool(value: str, line: int) -> bool:
@@ -113,7 +122,21 @@ def _parse_bool(value: str, line: int) -> bool:
     )
 
 
+def _check_fields(record: list[str], line: int) -> None:
+    if len(record) > MAX_CSV_COLUMNS:
+        raise _fail(
+            "INPUT_LIMIT_EXCEEDED",
+            f"CSV line {line}: more than {MAX_CSV_COLUMNS} columns.",
+        )
+    if any(len(value) > MAX_CSV_FIELD_CHARS for value in record):
+        raise _fail(
+            "INPUT_LIMIT_EXCEEDED",
+            f"CSV line {line}: field exceeds {MAX_CSV_FIELD_CHARS} characters.",
+        )
+
+
 def _check_header(header: list[str]) -> list[str]:
+    _check_fields(header, 1)
     names = [name.strip() for name in header]
     if len(set(names)) != len(names):
         raise _fail("INVALID_CSV_HEADER", "CSV header contains duplicate column names.")
@@ -137,6 +160,8 @@ def _check_header(header: list[str]) -> list[str]:
 def _read_rows(text: str) -> list[tuple[int, dict[str, str]]]:
     if chr(0) in text:
         raise _fail("CORRUPTED_CSV", "CSV input contains NUL characters.")
+    if len(text) > MAX_REPORT_BYTES:
+        raise _fail("INPUT_LIMIT_EXCEEDED", f"CSV input exceeds {MAX_REPORT_BYTES} bytes.")
     reader = csv.reader(io.StringIO(text, newline=""), strict=True)
     rows: list[tuple[int, dict[str, str]]] = []
     try:
@@ -146,6 +171,12 @@ def _read_rows(text: str) -> list[tuple[int, dict[str, str]]]:
         header = _check_header(first)
         for record in reader:
             line = reader.line_num
+            if len(rows) >= MAX_CSV_ROWS:
+                raise _fail(
+                    "INPUT_LIMIT_EXCEEDED",
+                    f"CSV input exceeds the limit of {MAX_CSV_ROWS} data rows.",
+                )
+            _check_fields(record, line)
             if len(record) != len(header):
                 raise _fail(
                     "MALFORMED_CSV_ROW",
@@ -290,10 +321,6 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def _reject_constant(value: str) -> Any:
-    raise _fail("CORRUPTED_METADATA", f"Metadata JSON contains non-finite number {value}.")
-
-
 def _validate_metadata(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise _fail("CORRUPTED_METADATA", "Metadata JSON root must be an object.")
@@ -321,15 +348,15 @@ def _validate_metadata(data: Any) -> dict[str, Any]:
 def load_metadata(metadata_path: str | Path) -> dict[str, Any]:
     """Read and validate a companion metadata/manifest JSON file."""
     try:
-        text = Path(metadata_path).read_text(encoding="utf-8-sig")
-        data = json.loads(
+        text = read_regular_file(metadata_path, limit=MAX_METADATA_BYTES).decode("utf-8-sig")
+        data = parse_json(
             text,
-            object_pairs_hook=_unique_object,
-            parse_constant=_reject_constant,
+            object_hook=_unique_object,
+            max_bytes=MAX_METADATA_BYTES,
         )
     except ExternalInputError:
         raise
-    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
+    except (OSError, ValueError, OverflowError, RecursionError) as exc:
         raise _fail(
             "CORRUPTED_METADATA",
             f"Failed to read metadata JSON '{metadata_path}': {exc}",

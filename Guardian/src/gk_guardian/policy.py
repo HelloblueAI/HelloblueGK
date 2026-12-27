@@ -16,10 +16,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 import hashlib
-import json
 from pathlib import Path
 from typing import Any
 
+from .io_safety import (
+    MAX_ARTIFACTS,
+    MAX_POLICY_BYTES,
+    canonical_relative_path,
+    parse_json,
+    read_regular_file,
+)
 from .acceptance import (
     UNVERSIONED_POLICY,
     AcceptanceCriterion,
@@ -54,6 +60,7 @@ KNOWN_POLICY_KEYS = frozenset(
         "required_artifact_roles",
         "required_artifact_paths",
         "require_complete_directory_coverage",
+        "require_full_artifacts_scan",
         "requirements",
         "optional_provenance_fields",
     }
@@ -118,16 +125,11 @@ class EvidencePolicy:
     required_metrics: tuple[tuple[str, tuple[str, ...]], ...] = ()
     acceptance_criteria: tuple[AcceptanceCriterion, ...] = ()
     policy_sha256: str | None = None
+    require_full_artifacts_scan: bool = False
 
 
 def _normalize_policy_rel_path(raw: str) -> str | None:
-    text = raw.strip().replace("\\", "/")
-    if not text or text.startswith("/"):
-        return None
-    parts = [part for part in text.split("/") if part not in ("", ".")]
-    if not parts or any(part == ".." for part in parts):
-        return None
-    return "/".join(parts)
+    return canonical_relative_path(raw)
 
 
 def _parse_optional_str(
@@ -426,16 +428,8 @@ def parse_evidence_policy(
         errors.append(f"Policy cannot be represented as canonical JSON: {exc}.")
     required_roles = _parse_required_roles(data.get("required_artifact_roles"), errors, unknown)
 
-    raw_paths = _parse_string_list(data, "required_artifact_paths", errors)
-    normalized_paths: list[str] = []
-    for rel_path in raw_paths:
-        norm = _normalize_policy_rel_path(rel_path)
-        if norm is None:
-            errors.append(
-                f"Policy field 'required_artifact_paths' contains unsafe or non-relative path '{rel_path}'."
-            )
-        else:
-            normalized_paths.append(norm)
+    normalized_paths = _parse_policy_artifact_paths(data, errors)
+    full_scan = _parse_full_scan(data, errors)
 
     dir_cov_raw = data.get("require_complete_directory_coverage", True)
     if not isinstance(dir_cov_raw, bool):
@@ -462,6 +456,7 @@ def parse_evidence_policy(
         required_artifact_roles=tuple(required_roles),
         required_artifact_paths=tuple(normalized_paths),
         require_complete_directory_coverage=require_dir_cov,
+        require_full_artifacts_scan=full_scan,
         unknown_requirements=tuple(unknown),
         parse_errors=tuple(errors),
         source_path=source_path,
@@ -470,6 +465,58 @@ def parse_evidence_policy(
         acceptance_criteria=acceptance_criteria,
         policy_sha256=policy_sha256,
     )
+
+
+def _parse_policy_artifact_paths(data: Mapping[str, Any], errors: list[str]) -> list[str]:
+    raw = data.get("required_artifact_paths")
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        errors.append(
+            "Policy field 'required_artifact_paths' must be a list of strings, "
+            f"got {type(raw).__name__}."
+        )
+        return []
+    if len(raw) > MAX_ARTIFACTS:
+        errors.append(
+            f"Policy field 'required_artifact_paths' exceeds the limit of {MAX_ARTIFACTS} paths."
+        )
+        return []
+    paths: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        norm = _normalize_policy_rel_path(item) if isinstance(item, str) else None
+        if norm is None:
+            errors.append(
+                "Policy field 'required_artifact_paths' contains unsafe or non-canonical "
+                f"relative path {item!r}."
+            )
+        elif norm in seen:
+            errors.append(
+                f"Policy field 'required_artifact_paths' repeats artifact path '{norm}'."
+            )
+        else:
+            seen.add(norm)
+            paths.append(norm)
+    return paths
+
+
+def _parse_full_scan(data: Mapping[str, Any], errors: list[str]) -> bool:
+    if "require_full_artifacts_scan" not in data:
+        return False
+    value = data["require_full_artifacts_scan"]
+    if not isinstance(value, bool):
+        errors.append(
+            "Policy field 'require_full_artifacts_scan' must be a boolean, "
+            f"got {type(value).__name__}."
+        )
+        return False
+    if value and data.get("require_complete_directory_coverage", True) is False:
+        errors.append(
+            "Policy field 'require_full_artifacts_scan' cannot be enabled when "
+            "'require_complete_directory_coverage' is false."
+        )
+    return value
 
 
 def _parse_policy_version(data: Mapping[str, Any], errors: list[str]) -> str | None:
@@ -519,11 +566,6 @@ def load_evidence_policy(policy_path: str | Path) -> EvidencePolicy:
     """Load and parse a required-evidence policy JSON file without mutating it."""
     path = Path(policy_path)
     source_str = str(policy_path)
-    if not path.is_file():
-        return EvidencePolicy(
-            parse_errors=(f"Policy file not found: {source_str}",),
-            source_path=source_str,
-        )
     duplicates: dict[int, tuple[dict[str, Any], list[str]]] = {}
 
     def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -540,10 +582,20 @@ def load_evidence_policy(policy_path: str | Path) -> EvidencePolicy:
 
     digest: str | None = None
     try:
-        content = path.read_bytes()
+        content = read_regular_file(path, limit=MAX_POLICY_BYTES)
         digest = hashlib.sha256(content).hexdigest()
-        payload = json.loads(content.decode("utf-8"), object_pairs_hook=_object)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        payload = parse_json(
+            content.decode("utf-8"),
+            object_hook=_object,
+            allow_nonfinite=True,
+            max_bytes=MAX_POLICY_BYTES,
+        )
+    except FileNotFoundError:
+        return EvidencePolicy(
+            parse_errors=(f"Policy file not found: {source_str}",),
+            source_path=source_str,
+        )
+    except (OSError, ValueError, OverflowError, RecursionError) as exc:
         return EvidencePolicy(
             parse_errors=(f"Failed to parse policy JSON '{source_str}': {exc}",),
             source_path=source_str,

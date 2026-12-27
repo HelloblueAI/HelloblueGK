@@ -1095,7 +1095,7 @@ class TestGuardianPhase51RelativePathArtifacts(unittest.TestCase):
             tmp_path = Path(tmp)
             bundle = _with_source_refs(_make_complete_bundle(tmp_path))
             for item in bundle["artifacts"]:  # type: ignore[union-attr]
-                item["relative_path"] = "./" + item["path"]
+                item["relative_path"] = item["path"]
             report = verify_report_data(bundle, artifacts_dir=tmp_path)
         self.assertEqual(report.verdict, VERDICT_VERIFIED)
 
