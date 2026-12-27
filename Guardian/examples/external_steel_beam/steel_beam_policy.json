@@ -1,0 +1,29 @@
+{
+  "policy_version": "1.0.0",
+  "name": "external-steel-beam-policy",
+  "description": "Required evidence for an offline structural simulation exported by an external tool.",
+  "required_evidence_types": [
+    "simulated"
+  ],
+  "required_provenance_fields": [
+    "git.commit_sha",
+    "generated_at_utc",
+    "environment.host",
+    "environment.solver"
+  ],
+  "optional_provenance_fields": [
+    "ci.run_url"
+  ],
+  "required_benchmarks": [
+    "simply_supported_steel_beam"
+  ],
+  "required_artifact_roles": [
+    "results_table",
+    "input_specification"
+  ],
+  "required_artifact_paths": [
+    "steel_beam_results.csv",
+    "steel_beam_spec.txt"
+  ],
+  "require_complete_directory_coverage": true
+}

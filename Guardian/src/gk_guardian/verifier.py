@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 import json
 from pathlib import Path
 from typing import Any
 
 from .adapters import normalize_input
+from .assessment import apply_optional_provenance, assess, assess_rejected_input
+from .csv_adapter import ExternalInputError, load_metadata, parse_csv_report
+from .csv_binding import check_csv_binding
 from .checks import (
     classify_evidence,
     verify_artifacts,
@@ -44,6 +48,7 @@ def _corrupted_report(
     *,
     source_path: str | None = None,
     code: str = "CORRUPTED_INPUT",
+    policy: EvidencePolicy | None = None,
 ) -> GuardianReport:
     fail_finding = Finding(
         code=code,
@@ -81,6 +86,7 @@ def _corrupted_report(
         missing=[],
         human_review=[review_finding],
         limitations=list(DOCUMENTED_LIMITATIONS),
+        assessment=assess_rejected_input(code, policy),
     )
 
 
@@ -102,11 +108,28 @@ def verify_report_data(
     policy: EvidencePolicy | Mapping[str, Any] | None = None,
 ) -> GuardianReport:
     """Verify an in-memory JSON object without mutating it or fabricating missing fields."""
+    return _verify_report_data(
+        payload,
+        source_path=source_path,
+        artifacts_dir=artifacts_dir,
+        policy=policy,
+    )
+
+
+def _verify_report_data(
+    payload: Any,
+    *,
+    source_path: str | None,
+    artifacts_dir: str | Path | None,
+    policy: EvidencePolicy | Mapping[str, Any] | None,
+    csv_findings: tuple[list[Finding], list[Finding]] | None = None,
+) -> GuardianReport:
     if not isinstance(payload, Mapping):
         return _corrupted_report(
             f"Expected a top-level JSON object, got {type(payload).__name__}.",
             source_path=source_path,
             code="CORRUPTED_JSON_ROOT",
+            policy=_coerce_policy(policy),
         )
 
     normalized = normalize_input(payload, source_path=source_path)
@@ -121,6 +144,7 @@ def verify_report_data(
                 message=issue["message"],
             )
         )
+    structural_findings = list(all_findings)
     bench_verifications = []
     for bench in normalized.benchmarks:
         bv, b_findings = verify_benchmark(bench)
@@ -137,9 +161,16 @@ def verify_report_data(
             )
         )
 
+    csv_adapter_findings: list[Finding] = []
+    csv_integrity_findings: list[Finding] = []
+    if csv_findings is not None:
+        csv_adapter_findings, csv_integrity_findings = csv_findings
+        all_findings.extend(csv_adapter_findings)
+        all_findings.extend(csv_integrity_findings)
+
     independent_math_ok = bool(bench_verifications) and all(
         b.independent_ok for b in bench_verifications
-    )
+    ) and not any(f.category == "failed" for f in csv_adapter_findings)
 
     claimed_overall_ok: bool | None = (
         normalized.claimed_overall_ok
@@ -193,13 +224,21 @@ def verify_report_data(
             )
         )
 
+    numerical_findings = [
+        f
+        for f in all_findings[len(structural_findings):]
+        if f not in csv_integrity_findings and f.code != "MISSING_EVIDENCE_TYPE"
+    ]
+
     evidence_cls, cls_findings = classify_evidence(normalized)
     all_findings.extend(cls_findings)
 
-    provenance_checks, prov_findings = verify_provenance(normalized)
-    all_findings.extend(prov_findings)
-
     resolved_policy = _coerce_policy(policy)
+    provenance_checks, prov_findings = verify_provenance(normalized)
+    provenance_checks, prov_findings = apply_optional_provenance(
+        resolved_policy, provenance_checks, prov_findings
+    )
+    all_findings.extend(prov_findings)
     require_complete_dir = (
         resolved_policy.require_complete_directory_coverage
         if resolved_policy is not None
@@ -246,7 +285,21 @@ def verify_report_data(
     else:
         verdict = VERDICT_VERIFIED
 
-    return GuardianReport(
+    assessment = assess(
+        policy=resolved_policy,
+        benchmarks=bench_verifications,
+        artifacts=artifact_entries,
+        structural=structural_findings,
+        numerical=numerical_findings,
+        classification=cls_findings,
+        provenance=prov_findings,
+        integrity=art_findings + csv_integrity_findings,
+        policy_findings=policy_findings,
+        extra_completeness=[
+            f for f in csv_adapter_findings if f.code == "MISSING_EVIDENCE_TYPE"
+        ],
+    )
+    report = GuardianReport(
         guardian_schema_version=GUARDIAN_SCHEMA_VERSION,
         input_format=normalized.input_format,
         source_path=source_path,
@@ -262,6 +315,57 @@ def verify_report_data(
         missing=missing,
         human_review=human_review,
         limitations=list(DOCUMENTED_LIMITATIONS),
+        assessment=assessment,
+    )
+    if csv_findings is not None:
+        return replace(report, input_format="external_csv_v1")
+    return report
+
+
+def _resolve_file_policy(
+    policy: EvidencePolicy | Mapping[str, Any] | None,
+    policy_path: str | Path | None,
+) -> EvidencePolicy | Mapping[str, Any] | None:
+    if policy is None and policy_path is not None:
+        return load_evidence_policy(policy_path)
+    return policy
+
+
+def _verify_csv_file(
+    path: Path,
+    *,
+    source_path: str,
+    artifacts_dir: str | Path | None,
+    policy: EvidencePolicy | Mapping[str, Any] | None,
+    metadata_path: str | Path | None,
+) -> GuardianReport:
+    try:
+        content = path.read_bytes()
+        text = content.decode("utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return _corrupted_report(
+            f"Failed to read CSV report '{source_path}': {exc}",
+            source_path=source_path,
+            code="CORRUPTED_CSV",
+            policy=_coerce_policy(policy),
+        )
+    try:
+        metadata = load_metadata(metadata_path) if metadata_path is not None else None
+        payload, adapter_findings = parse_csv_report(text, metadata=metadata)
+    except ExternalInputError as exc:
+        return _corrupted_report(
+            str(exc),
+            source_path=source_path,
+            code=exc.code,
+            policy=_coerce_policy(policy),
+        )
+    binding = check_csv_binding(path, content, payload, artifacts_dir)
+    return _verify_report_data(
+        payload,
+        source_path=source_path,
+        artifacts_dir=artifacts_dir,
+        policy=policy,
+        csv_findings=(adapter_findings, binding),
     )
 
 
@@ -271,8 +375,14 @@ def verify_report_file(
     artifacts_dir: str | Path | None = None,
     policy: EvidencePolicy | Mapping[str, Any] | None = None,
     policy_path: str | Path | None = None,
+    metadata_path: str | Path | None = None,
 ) -> GuardianReport:
-    """Read and verify a JSON report file on disk without modifying any files."""
+    """Read and verify a JSON or CSV report file on disk without modifying any files.
+
+    Files with a .csv extension are read as provider-neutral CSV reports; all other
+    files are read as JSON reports. metadata_path supplies an optional companion
+    metadata/manifest JSON file for CSV reports.
+    """
     path = Path(report_path)
     source_str = str(report_path)
     if not path.is_file():
@@ -280,6 +390,15 @@ def verify_report_file(
             f"Report file not found: {source_str}",
             source_path=source_str,
             code="REPORT_FILE_NOT_FOUND",
+            policy=_coerce_policy(_resolve_file_policy(policy, policy_path)),
+        )
+    if path.suffix.lower() == ".csv":
+        return _verify_csv_file(
+            path,
+            source_path=source_str,
+            artifacts_dir=artifacts_dir,
+            policy=_resolve_file_policy(policy, policy_path),
+            metadata_path=metadata_path,
         )
     try:
         raw_text = path.read_text(encoding="utf-8")
@@ -289,10 +408,17 @@ def verify_report_file(
             f"Failed to parse JSON report '{source_str}': {exc}",
             source_path=source_str,
             code="CORRUPTED_JSON",
+            policy=_coerce_policy(_resolve_file_policy(policy, policy_path)),
         )
-    effective_policy: EvidencePolicy | Mapping[str, Any] | None = policy
-    if effective_policy is None and policy_path is not None:
-        effective_policy = load_evidence_policy(policy_path)
+    effective_policy = _resolve_file_policy(policy, policy_path)
+    if metadata_path is not None:
+        return _corrupted_report(
+            "A metadata sidecar (--metadata) is supported only for CSV reports; "
+            "JSON reports carry their own metadata.",
+            source_path=source_str,
+            code="UNSUPPORTED_METADATA_FOR_JSON",
+            policy=_coerce_policy(effective_policy),
+        )
     return verify_report_data(
         payload,
         source_path=source_str,

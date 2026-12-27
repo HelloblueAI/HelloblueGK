@@ -1,4 +1,4 @@
-# GK Guardian (Phase 1)
+# GK Guardian
 
 **GK Guardian** is an independent, read-only, offline-capable verification and evidence auditing module for engineering simulation and measurement reports.
 
@@ -43,7 +43,8 @@ See the generated report in [`Guardian/examples/cantilever_beam_guardian_report.
 ## CLI Usage & Exit Codes
 
 ```bash
-PYTHONPATH=Guardian/src python3 -m gk_guardian verify <report.json> \
+PYTHONPATH=Guardian/src python3 -m gk_guardian verify <report.json|report.csv> \
+  [--metadata <metadata.json>] \
   [--artifacts-dir <dir>] \
   [--policy <policy.json>] \
   [--format markdown|json] \
@@ -64,6 +65,19 @@ PYTHONPATH=Guardian/src python3 -m gk_guardian verify <report.json> \
 - **Outputs never overwrite inputs or evidence:** `--json-out` and `--md-out` are refused (exit code `1`, nothing written) when they resolve to the input report (including through symlinks or relative paths), to the `--policy` file, to a referenced source/evidence file, to any path inside `--artifacts-dir`, or to the same path as each other. Both outputs are checked before either is written.
 - **Explicit, configurable required-evidence policy (`--policy`):** Provider-neutral JSON policies can declare `required_evidence_types`, `required_provenance_fields`, `required_benchmarks`, `required_artifact_roles`, `required_artifact_paths`, and `require_complete_directory_coverage`. When required evidence and its reference are both omitted from a report, Guardian detects the omission (`MISSING_REQUIRED_*`). Unrecognized policy keys, custom `requirements` entries, unknown provenance fields, or unknown evidence types are never silently ignored or marked passed (`UNVERIFIED_POLICY_REQUIREMENT`, blocking `VERIFIED_REQUIRES_HUMAN_REVIEW`). When no policy is supplied, Guardian emits a `NO_REQUIRED_EVIDENCE_POLICY` human-review notice.
 - **Strict whole-directory completeness:** A single verified file inside a referenced directory never establishes that the entire directory is complete. When `--artifacts-dir` is supplied, Guardian walks the referenced directory and requires it to be non-empty, free of escaping symlinks, and 100% covered by SHA-256 verified manifest entries (`INCOMPLETE_DIRECTORY_COVERAGE`, `EMPTY_SOURCE_DIRECTORY`). Without `--artifacts-dir`, directory completeness remains unverified (`UNVERIFIED_DIRECTORY_CONTENTS`).
+
+## External CSV and JSON Interoperability (Phase 2)
+
+Guardian verifies provider-neutral external CSV and JSON engineering reports.
+CSV reports can include a companion metadata/manifest file through `--metadata`.
+Every report separately assesses **evidence integrity**, **numerical consistency**,
+and **evidence completeness**. Without a non-empty required-evidence policy,
+completeness is `UNVERIFIED`.
+
+See [`Guardian/docs/EXTERNAL_INTEROP.md`](docs/EXTERNAL_INTEROP.md) for the format
+specification and instructions for using Guardian with exports from existing
+engineering software. A simulated civilian steel-beam example is available in
+[`examples/external_steel_beam/`](examples/external_steel_beam/steel_beam_guardian_report.md).
 
 ## Running Tests
 

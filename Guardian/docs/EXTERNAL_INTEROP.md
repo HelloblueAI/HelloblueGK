@@ -1,0 +1,291 @@
+# GK Guardian External Interoperability
+
+GK Guardian audits engineering reports exported by existing software. It runs
+offline, uses only the Python 3.12+ standard library, and never modifies the
+input reports or evidence files. It does not connect to, embed, or require any
+simulation provider.
+
+## Running an audit
+
+```bash
+PYTHONPATH=Guardian/src python3 -m gk_guardian verify report.csv \
+  --metadata metadata.json \
+  --artifacts-dir evidence/ \
+  --policy policy.json \
+  --json-out audit/guardian.json \
+  --md-out audit/guardian.md
+```
+
+A file ending in `.csv` (case-insensitive) is read as CSV. Every other input is
+read as JSON, preserving existing JSON usage. Write audit outputs outside the
+artifacts directory. Guardian refuses to overwrite the input report, metadata,
+policy, or referenced evidence.
+
+The equivalent Python API is:
+
+```python
+from gk_guardian import verify_report_file
+
+report = verify_report_file(
+    "report.csv",
+    metadata_path="metadata.json",
+    artifacts_dir="evidence",
+    policy_path="policy.json",
+)
+print(report.verdict, report.assessment)
+```
+
+## JSON format, version 1.0.0
+
+The canonical JSON format is the existing format accepted by
+`gk_guardian.adapters.normalize_input`. Guardian also continues to accept the
+legacy single-benchmark and list-of-benchmarks JSON formats.
+
+```json
+{
+  "schema_version": "1.0.0",
+  "evidence_type": "simulated",
+  "generated_at_utc": "2026-01-15T10:30:00Z",
+  "git": {"commit_sha": "<40-character commit SHA>"},
+  "ci": {"run_url": "https://ci.example.com/runs/123"},
+  "environment": {"os": "Linux", "machine": "x86_64", "python_version": "3.12.3"},
+  "benchmarks": {
+    "simply_supported_steel_beam": {
+      "solver": "my-structural-tool",
+      "solver_version": "4.2",
+      "ok": true,
+      "measured": {"midspan_deflection_mm": 1.601},
+      "analytical": {"midspan_deflection_mm": 1.600},
+      "relative_error": {"midspan_deflection_mm": 0.000625},
+      "tolerance": {"midspan_deflection_mm": 0.005},
+      "units": {"midspan_deflection_mm": "mm"},
+      "details": {"source_artifacts": ["input.txt"]}
+    }
+  },
+  "artifacts": [
+    {
+      "benchmark": "simply_supported_steel_beam",
+      "role": "input_specification",
+      "path": "input.txt",
+      "size_bytes": 123,
+      "sha256": "<64-character SHA-256>"
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | Use `"1.0.0"`. With an object of benchmarks, this identifies the version 1 evidence bundle. |
+| `evidence_type` | `simulated`, `physical_measurement`, or `hybrid`. A benchmark may declare its own value. If absent, Guardian reports it as missing. |
+| `benchmarks` | Object mapping benchmark names to benchmark objects, or a list of benchmark objects with `benchmark` or `name`. |
+| `benchmarks.<name>.measured` | Object mapping metric names to the values reported by the exporting tool. |
+| `benchmarks.<name>.analytical` | Reference values for the same metric names, in the same units. |
+| `benchmarks.<name>.tolerance` | Positive relative tolerance for each metric, as a fraction (0.005 = 0.5%). |
+| `benchmarks.<name>.relative_error` | Optional reported relative errors. Guardian independently computes `abs(measured - analytical) / abs(analytical)`. |
+| `benchmarks.<name>.units` | Explicit unit for each metric. |
+| `benchmarks.<name>.ok` | Boolean pass/fail claim made by the exporting tool. |
+| `benchmarks.<name>.solver`, `solver_version` | Name and version of the producing tool. |
+| `benchmarks.<name>.details` | Optional details, including source references: `source_artifacts`, `inp_path`, `dat_path`, `foam_file`, `case_dir`, `mesh_path`, and `result_path`. A referenced directory must have every file covered by the manifest. |
+| `ok` | Optional top-level boolean claim for the whole report. |
+| `generated_at_utc` | Timezone-aware ISO-8601 generation timestamp. |
+| `git` | Provenance object containing `commit_sha` (40 hexadecimal characters); optional `dirty`. |
+| `ci` | Provenance object containing `run_url`, an HTTP(S) URL for the producing run. |
+| `environment` | Provenance object containing `os`, `machine`, and `python_version`. |
+| `artifacts` | List of manifest entries. Each needs `path` (or `relative_path`) and `sha256`; `role`, `benchmark`, and `size_bytes` are also supported. Paths are relative to `--artifacts-dir`. |
+
+Provenance is stored in the top-level `git`, `ci`, `environment`, and
+`generated_at_utc` fields. There is no separate nested `provenance` object.
+Missing provenance is never filled in by Guardian.
+
+## CSV format, version 1.0.0
+
+Use UTF-8, comma-separated values with one header row and one row per metric.
+A UTF-8 byte-order mark, such as one written by a spreadsheet, is accepted.
+Surrounding whitespace in cells is ignored. Columns may appear in any order.
+
+| Column | Required | Meaning |
+| --- | --- | --- |
+| `benchmark` | Yes | Non-empty benchmark name. Rows with the same name form one benchmark. |
+| `metric` | Yes | Non-empty metric name, unique within its benchmark. |
+| `unit` | Yes | Explicit, non-empty unit shared by `measured` and `analytical`. Use `dimensionless` for a unitless quantity. |
+| `measured` | Yes | Finite decimal value exported by the tool. |
+| `analytical` | Yes | Finite decimal reference value. |
+| `tolerance` | Yes | Finite positive relative tolerance as a fraction. |
+| `relative_error` | No | Non-negative reported relative error. Leave blank to omit it. |
+| `claimed_ok` | No | `true` or `false` (case-insensitive) for this metric. Supply it for all rows of a benchmark or for none. |
+| `solver` | No | Producing tool name; consistent across rows of the same benchmark. |
+| `solver_version` | No | Producing tool version; consistent across rows of the same benchmark. |
+| `evidence_type` | No | Evidence classification; consistent across rows of the same benchmark. |
+
+Guardian rejects the entire CSV if it is empty or has no data rows; lacks a
+required column; has duplicate or unsupported columns; contains a row with too
+many or too few cells, a blank row, or broken quoting; repeats a
+`(benchmark, metric)` pair; contains a non-numeric, NaN, or infinite number;
+contains an invalid `claimed_ok`; omits a unit; or declares conflicting solver
+or evidence-type values within a benchmark. Numbers use a decimal point and may
+use scientific notation. Guardian does not convert units.
+
+Optional columns may be omitted entirely. Blank optional cells remain missing
+and are audited as missing by the existing checks.
+
+### Companion metadata JSON
+
+CSV files can be accompanied by `--metadata <path>`. The sidecar is a JSON
+object and may contain:
+
+- `schema_version`: `"1.0.0"`
+- `generated_at_utc`, `git`, `ci`, `environment`, and `artifacts`: as defined above
+- `evidence_type`: evidence classification for the report; conflicts with CSV declarations are rejected
+- `description` and `source`: optional descriptive text
+
+Unknown sidecar fields and duplicate JSON keys are rejected. Without a sidecar,
+Guardian adds no provenance or artifact hashes. The sidecar applies only to CSV
+input.
+
+When a sidecar provides an artifact manifest, include the audited CSV itself.
+Guardian checks that the CSV is listed and that its bytes match the declared
+hash. Other verified files do not establish the integrity of the CSV.
+
+## Required-evidence policy
+
+A policy is a JSON object supplied by the auditor:
+
+| Field | Meaning |
+| --- | --- |
+| `policy_version`, `name`, `description` | Descriptive information; not requirements. |
+| `required_evidence_types` | Allowed classifications. |
+| `required_provenance_fields` | Required fields from `git.commit_sha`, `ci.run_url`, `generated_at_utc`, `environment.host`, and `environment.solver`. |
+| `optional_provenance_fields` | Provenance fields that the auditor explicitly declares unnecessary, for example `ci.run_url` for an offline run. Only absence is waived; supplied but invalid values still fail. A field cannot be both required and optional. |
+| `required_benchmarks` | Benchmark names that must be present. |
+| `required_artifact_roles` | List of roles, or a mapping from benchmark names to roles. |
+| `required_artifact_paths` | Relative artifact paths that must be verified. |
+| `require_complete_directory_coverage` | Defaults to `true`. |
+
+By default, Guardian requires all five provenance fields. Only an explicit
+auditor policy can make a provenance field optional.
+
+## Three separate assessments
+
+JSON output contains `assessment`, and Markdown output contains an
+**Assessment Summary** table.
+
+| Dimension | Statuses | Meaning |
+| --- | --- | --- |
+| `evidence_integrity` | `PASSED`, `FAILED`, `UNVERIFIED` | Whether the input is readable and the evidence files match their SHA-256 hashes without unsafe paths. |
+| `numerical_consistency` | `PASSED`, `FAILED`, `UNVERIFIED` | Whether independently recomputed errors, tolerances, units, internal decompositions, and pass/fail claims agree. |
+| `evidence_completeness` | `COMPLETE`, `INCOMPLETE`, `UNVERIFIED` | Whether the evidence required by an explicit policy, together with provenance and directory coverage, is present. |
+
+Completeness is `UNVERIFIED` when no policy is supplied
+(`NO_REQUIRED_EVIDENCE_POLICY`), when the policy defines no concrete
+requirements (`EMPTY_REQUIRED_EVIDENCE_POLICY`), when the policy is invalid, or
+when it contains unknown requirements. Missing required evidence makes
+completeness `INCOMPLETE`.
+
+For compatibility, the overall verdict and exit codes retain their existing
+rules: exit `0` for `VERIFIED_REQUIRES_HUMAN_REVIEW`, `1` for `FAILED`, and
+`2` for `INCOMPLETE_EVIDENCE`. A legacy report without a policy can still exit
+`0`, but its completeness axis is `UNVERIFIED`. Use the gating check below if
+your process requires completeness.
+
+## Demonstration: simply supported steel beam
+
+The files in [`../examples/external_steel_beam/`](../examples/external_steel_beam/)
+come from an actual local run of the independent, MIT-licensed
+[fea-structural-py](https://github.com/hskhalsa1990/fea-structural-py/tree/910b12672903aabd9dd58ee7fcf6f1f0d06d7571)
+beam solver. The case is an ASTM A36 steel beam with a 4.0 m span, a 20 kN
+midspan load, E = 200 GPa, and a 125 mm by 200 mm rectangular section
+(I = 8.333333... x 10^-5 m^4). The analytical results are 1.6 mm midspan
+deflection, 24 MPa maximum bending stress, and 10 kN reaction at each support.
+The cubic Euler-Bernoulli beam elements reproduce these nodal results to
+floating-point precision.
+
+The run was local and offline, so the metadata contains no CI URL. The example
+policy explicitly declares `ci.run_url` optional, and the report retains a
+human-review notice about that absence. The results are **simulated**, not
+physical test data.
+
+```bash
+D=Guardian/examples/external_steel_beam
+PYTHONPATH=Guardian/src python3 -m gk_guardian verify "$D/steel_beam_results.csv" \
+  --metadata "$D/steel_beam_metadata.json" \
+  --artifacts-dir "$D" \
+  --policy "$D/steel_beam_policy.json"
+```
+
+## Using Guardian in another engineering company
+
+1. **Export results from your existing software.** Use the post-processing or
+   scripting facilities you already have in Ansys, Abaqus, COMSOL, MATLAB,
+   Nastran, or an internal Python or Excel workflow to write one CSV row per
+   result quantity. Map each quantity to a benchmark, metric, explicit unit,
+   reference value, and tolerance. Alternatively, write the canonical JSON.
+   No plugin or change to the originating software is needed.
+2. **Collect provenance and hash the files.** Record the actual source revision,
+   generation time, environment, and, if one exists, CI run. Compute SHA-256
+   hashes after the exported files are final. Do not record values you do not
+   have.
+3. **Define your own policy.** The reviewing team, rather than the exporting
+   tool, decides which benchmarks, provenance fields, and artifact roles are
+   required. Keep the policy under version control.
+4. **Run Guardian offline.** Copy the `Guardian/src` directory to the audit
+   machine or CI runner. Python 3.12+ is sufficient.
+5. **Gate and review.** Block the pipeline on failed or incomplete audits, store
+   the audit report separately from the evidence, and have a qualified engineer
+   review the result.
+
+Example metadata generation, run after exporting:
+
+```python
+import hashlib
+import json
+from pathlib import Path
+
+bundle = Path("evidence")
+artifacts = []
+for filename, role in [("results.csv", "results_table"), ("input.txt", "input_specification")]:
+    data = (bundle / filename).read_bytes()
+    artifacts.append({
+        "benchmark": "case_1",
+        "role": role,
+        "path": filename,
+        "size_bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    })
+
+# Add git, ci, environment, and generated_at_utc only from your actual run.
+metadata = {"schema_version": "1.0.0", "artifacts": artifacts}
+(bundle / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+```
+
+Example CI gate for a POSIX shell:
+
+```bash
+set -eu
+PYTHONPATH=Guardian/src python3 -m gk_guardian verify evidence/results.csv \
+  --metadata evidence/metadata.json \
+  --artifacts-dir evidence \
+  --policy guardian-policy.json \
+  --json-out audit/guardian.json
+
+python3 - <<'PY'
+import json
+import sys
+
+with open("audit/guardian.json", encoding="utf-8") as handle:
+    assessment = json.load(handle)["assessment"]
+
+expected = {
+    "evidence_integrity": "PASSED",
+    "numerical_consistency": "PASSED",
+    "evidence_completeness": "COMPLETE",
+}
+for dimension, status in expected.items():
+    if assessment[dimension]["status"] != status:
+        sys.exit(f"Guardian gate failed: {dimension}")
+PY
+```
+
+Guardian checks the consistency and integrity of supplied evidence. It does not
+authenticate the origin of a file, rerun a simulation, or replace engineering
+approval.

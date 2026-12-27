@@ -138,6 +138,24 @@ class NormalizedEvidenceInput:
 
 
 @dataclass(frozen=True)
+class AxisAssessment:
+    """Independent assessment of one verification dimension."""
+
+    status: str = "UNVERIFIED"
+    summary: str = "This dimension was not assessed."
+    codes: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class AssessmentSummary:
+    """Separate integrity, numerical consistency, and completeness assessments."""
+
+    evidence_integrity: AxisAssessment = field(default_factory=AxisAssessment)
+    numerical_consistency: AxisAssessment = field(default_factory=AxisAssessment)
+    evidence_completeness: AxisAssessment = field(default_factory=AxisAssessment)
+
+
+@dataclass(frozen=True)
 class GuardianReport:
     """Complete read-only verification report produced by GK Guardian."""
 
@@ -156,6 +174,7 @@ class GuardianReport:
     missing: list[Finding]
     human_review: list[Finding]
     limitations: list[str]
+    assessment: AssessmentSummary = field(default_factory=AssessmentSummary)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the report to a plain JSON-compatible dictionary."""

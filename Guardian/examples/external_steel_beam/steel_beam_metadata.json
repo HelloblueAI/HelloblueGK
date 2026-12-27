@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0.0",
+  "description": "Simulated simply supported steel beam. Results are numerical simulation output, not physical test data.",
+  "source": "https://github.com/hskhalsa1990/fea-structural-py/tree/910b12672903aabd9dd58ee7fcf6f1f0d06d7571",
+  "generated_at_utc": "2026-12-27T00:06:15Z",
+  "git": {
+    "commit_sha": "910b12672903aabd9dd58ee7fcf6f1f0d06d7571",
+    "repository": "hskhalsa1990/fea-structural-py",
+    "dirty": false
+  },
+  "environment": {
+    "os": "Linux",
+    "machine": "x86_64",
+    "python_version": "3.13.5"
+  },
+  "artifacts": [
+    {
+      "benchmark": "simply_supported_steel_beam",
+      "role": "results_table",
+      "path": "steel_beam_results.csv",
+      "size_bytes": 595,
+      "sha256": "bf13fe95c631fb155696aa08b6807ea1ea516d9b44a62d28db404463ac5ffd13"
+    },
+    {
+      "benchmark": "simply_supported_steel_beam",
+      "role": "input_specification",
+      "path": "steel_beam_spec.txt",
+      "size_bytes": 1026,
+      "sha256": "99ef2c2b3d0149830d9cbfabac67ade27589d27298280bc33eff97c5764b9f61"
+    }
+  ]
+}
