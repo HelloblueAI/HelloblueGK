@@ -10,6 +10,7 @@ import re
 from typing import Any, Literal
 
 from .models import GuardianReport
+from .numeric_precision import errors_disagree
 
 # Guardian's existing authoritative report type.
 VerificationReport = GuardianReport
@@ -367,7 +368,10 @@ def _error_mismatch(metric: Any) -> bool:
     if numeric:
         try:
             if math.isfinite(reported) and math.isfinite(recomputed):
-                if abs(reported - recomputed) > 1e-6 * max(1.0, abs(recomputed)):
+                if errors_disagree(
+                    float(reported), float(recomputed),
+                    measured=metric.measured, analytical=metric.analytical,
+                ):
                     return True
         except OverflowError:
             return True

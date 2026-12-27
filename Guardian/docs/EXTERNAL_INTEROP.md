@@ -81,7 +81,7 @@ legacy single-benchmark and list-of-benchmarks JSON formats.
 | `benchmarks` | Object mapping benchmark names to benchmark objects, or a list of benchmark objects with `benchmark` or `name`. |
 | `benchmarks.<name>.measured` | Object mapping metric names to the values reported by the exporting tool. |
 | `benchmarks.<name>.analytical` | Reference values for the same metric names, in the same units. |
-| `benchmarks.<name>.tolerance` | Positive relative tolerance for each metric, as a fraction (0.005 = 0.5%). |
+| `benchmarks.<name>.tolerance` | Non-negative relative tolerance for each metric, as a fraction (0.005 = 0.5%). `0` requires exact equality. |
 | `benchmarks.<name>.relative_error` | Optional reported relative errors. Guardian independently computes `abs(measured - analytical) / abs(analytical)`. |
 | `benchmarks.<name>.units` | Explicit unit for each metric. |
 | `benchmarks.<name>.ok` | Boolean pass/fail claim made by the exporting tool. |
@@ -109,15 +109,21 @@ Surrounding whitespace in cells is ignored. Columns may appear in any order.
 | `benchmark` | Yes | Non-empty benchmark name. Rows with the same name form one benchmark. |
 | `metric` | Yes | Non-empty metric name, unique within its benchmark. |
 | `unit` | Yes | Explicit, non-empty unit shared by `measured` and `analytical`. Use `dimensionless` for a unitless quantity. |
-| `measured` | Yes | Finite decimal value exported by the tool. |
-| `analytical` | Yes | Finite decimal reference value. |
-| `tolerance` | Yes | Finite positive relative tolerance as a fraction. |
+| `measured` | Yes, except direct errors supplied in `error` | Finite decimal value exported by the tool. |
+| `analytical` | For equality | Finite decimal reference value. |
+| `tolerance` | For equality | Finite non-negative relative tolerance as a fraction. `0` requires exact equality. |
 | `relative_error` | No | Non-negative reported relative error. Leave blank to omit it. |
 | `claimed_ok` | No | `true` or `false` (case-insensitive) for this metric. Supply it for all rows of a benchmark or for none. |
 | `solver` | No | Producing tool name; consistent across rows of the same benchmark. |
 | `solver_version` | No | Producing tool version; consistent across rows of the same benchmark. |
 | `evidence_type` | No | Evidence classification; consistent across rows of the same benchmark. |
 | `measured_unit`, `analytical_unit`, `reference_unit` | No | Separate unit declarations; each must agree with `unit`. |
+| `comparison_mode` | No | `equality`, `upper_bound`, `lower_bound`, `margin_of_safety`, or `direct_error`. See [Typed engineering comparisons](#typed-engineering-comparisons). |
+| `upper_bound`, `lower_bound`, `allowable`, `safety_factor`, `bound_unit` | No | Optional submitted limits, checked against the auditor's criterion. |
+| `margin_of_safety` | No | Reported margin, checked against Guardian's recomputed margin. |
+| `error` | No | Direct dimensionless error, or absolute error for an equality comparison. |
+| `uncertainty`, `uncertainty_unit`, `uncertainty_type`, `confidence_level` | No | Per-metric measurement uncertainty. See [Measurement uncertainty](#measurement-uncertainty). |
+| `instrument_id`, `sensor_id`, `calibration_id`, `calibration_date` | No | Physical instrument and calibration metadata, consistent across rows of the same benchmark. |
 
 Guardian rejects the entire CSV if it is empty or has no data rows; lacks a
 required column; has duplicate or unsupported columns; contains a row with too
@@ -236,7 +242,7 @@ limits for each benchmark and metric as follows:
 
 Each criterion requires `expected_unit` and at least one of `max_relative_error`
 (a fraction) or `max_absolute_error` (expressed in `expected_unit`). Tolerances must
-be finite positive numbers. Unknown fields, empty criteria, and units that
+be finite non-negative numbers; zero requires an exact match. Unknown fields, empty criteria, and units that
 contradict the metric name make the policy invalid (`INVALID_POLICY`, overall
 verdict `FAILED`, completeness `UNVERIFIED`).
 
@@ -273,6 +279,98 @@ covers the difference. The optional `allow_sign_flip` field accepts only `false`
 Celsius and Fahrenheit temperatures (`C`, `°C`, `degC`, `F`, `°F`, `degF`) require an
 auditor-defined `max_absolute_error` and cannot use relative tolerance. Kelvin and
 Rankine support either type of tolerance.
+
+#### Typed engineering comparisons
+
+Each auditor criterion may declare `comparison_mode`. When omitted, the mode is
+`equality`, which compares `measured` with `analytical` as before. The existing
+legacy JSON direct-error representation also remains supported. The auditor's
+criterion determines the mode and limits. A report may omit its mode declaration;
+if it declares a different mode, Guardian fails with `COMPARISON_MODE_MISMATCH`.
+
+| Mode | Auditor criterion | Report data | Passing condition |
+| --- | --- | --- | --- |
+| `equality` | `max_relative_error` and/or `max_absolute_error` | `measured`, `analytical` | Within the auditor's relative or absolute tolerance |
+| `upper_bound` | `upper_bound` | `measured` | `measured <= upper_bound` |
+| `lower_bound` | `lower_bound` | `measured` | `measured >= lower_bound` |
+| `margin_of_safety` | `allowable`, `min_margin_of_safety`, optional `safety_factor` (default 1) | `measured` as the applied value; optional reported `margin_of_safety` | `allowable / (applied * safety_factor) - 1 >= min_margin_of_safety` |
+| `direct_error` | Exactly one of `max_error`, `max_relative_error`, or `max_absolute_error` | `error`, or `measured` | Non-negative dimensionless error is at most the auditor's limit |
+
+Every criterion still requires `expected_unit`. Example auditor policy:
+
+```json
+{
+  "acceptance_criteria": {
+    "beam": {
+      "max_bending_stress_mpa": {
+        "comparison_mode": "upper_bound",
+        "upper_bound": 250,
+        "expected_unit": "MPa"
+      },
+      "natural_frequency_hz": {
+        "comparison_mode": "lower_bound",
+        "lower_bound": 20,
+        "expected_unit": "Hz"
+      },
+      "joint_load_kn": {
+        "comparison_mode": "margin_of_safety",
+        "allowable": 30,
+        "safety_factor": 1.5,
+        "min_margin_of_safety": 0,
+        "expected_unit": "kN"
+      },
+      "velocity_profile_l2": {
+        "comparison_mode": "direct_error",
+        "max_error": 0.01,
+        "expected_unit": "dimensionless"
+      }
+    }
+  }
+}
+```
+
+In JSON, a benchmark may declare `comparison_modes`, an object mapping metric
+names to modes. In CSV, use the optional `comparison_mode` column. For non-equality
+CSV rows, omit or leave blank the `analytical` and `tolerance` cells unless the
+field applies. A CSV containing only non-equality rows may omit those columns
+entirely. A direct-error CSV may use an `error` column instead of `measured`.
+
+Bounds are inclusive and may be any finite number. Margin-of-safety checks require
+positive finite applied and allowable values, a `safety_factor` of at least 1,
+and a non-negative `min_margin_of_safety`. They are not supported for Celsius or
+Fahrenheit. A reported margin that disagrees with the recomputed margin fails with
+`REPORTED_MARGIN_MISMATCH`.
+
+Direct errors, such as normalized L2 or RMS errors, are fractions and must declare
+a dimensionless unit. If a direct-error metric supplies more than one of `error`,
+`measured`, and `relative_error`, those values must agree.
+
+A report may repeat an auditor limit in JSON objects `upper_bound`, `lower_bound`,
+`allowable`, and `safety_factor`, or in CSV columns with the same names. A less
+strict submitted limit fails with `CONTRADICTORY_COMPARISON_CRITERION`. Guardian
+always evaluates the auditor's limit. Optional JSON `bound_units` or CSV
+`bound_unit` declares the unit of a submitted bound or allowable and must match
+`expected_unit`. Without an auditor criterion, a typed comparison cannot produce
+a verified result.
+
+#### Exact matching and reported-error consistency
+
+A tolerance of `0` means exact matching. This applies to a report's `tolerance`
+and to the auditor's `max_relative_error`, `max_absolute_error`, and `max_error`.
+Negative tolerances remain invalid. If an equality criterion defines both a zero
+tolerance and a positive tolerance, the existing rule still applies: satisfying
+either auditor tolerance passes.
+
+Guardian cross-checks reported errors against recomputed errors using a tolerance
+scaled to the error itself: 0.000001 of the larger magnitude, or the floating-point
+resolution of the input values when that is larger and the acceptance tolerance
+permits it. A reported error also fails if it and the recomputed error fall on
+opposite sides of the applicable acceptance threshold. For equality comparisons,
+the optional `error` field records the absolute difference
+`abs(measured - analytical)`.
+
+Reports and findings increase numeric display precision when the default rounding
+would hide a difference between compared values or display a non-zero value as zero.
 
 #### Units
 
@@ -370,6 +468,13 @@ result incomplete when a two-level study changes, when successive changes in
 the solution increase or reverse direction, or when recorded errors increase.
 Guardian applies no fixed percentage threshold to these patterns.
 
+Remaining limitation: explicitly recorded mesh failures fail verification
+(`MESH_STUDY_FAILED`), whereas numerical refinement patterns alone trigger human
+review (`MESH_CONVERGENCE_REVIEW_REQUIRED`, incomplete evidence), because auditor
+policies do not yet define a mesh-convergence acceptance rule that establishes
+numerical failure. This limitation is recorded for future review with qualified
+engineering reviewers.
+
 ### Consistent evidence types and physical provenance
 
 Every benchmark's declared evidence type and its solver, mesh, instrument, or
@@ -383,6 +488,38 @@ benchmarks can record `instrument_id`, `sensor_id`, `calibration_id`, and
 `calibration_date`. Physical-only reports do not require solver provenance by
 default, but an explicit `required_provenance_fields` entry for
 `environment.solver` or `solver_version` is still enforced.
+
+### Measurement uncertainty
+
+Physical measurement uncertainty can be recorded in JSON or CSV. A benchmark-level
+uncertainty is a finite non-negative number or an object:
+
+```json
+{
+  "uncertainty": {
+    "midspan_deflection_mm": {
+      "value": 0.02,
+      "unit": "mm",
+      "uncertainty_type": "expanded",
+      "confidence_level": 0.95
+    }
+  }
+}
+```
+
+The same object can describe a single uncertainty for the whole benchmark.
+`measurement_uncertainty` is also accepted. `uncertainty_type` is `absolute`,
+`standard`, or `expanded`. `confidence_level` is a fraction greater than 0 and at
+most 1. A declared uncertainty unit must match the measurement unit.
+
+CSV rows can use the `uncertainty`, `uncertainty_unit`, `uncertainty_type`, and
+`confidence_level` columns, together with `instrument_id`, `sensor_id`,
+`calibration_id`, and `calibration_date`. The CSV sidecar can provide the same
+information at report level or under `benchmark_metadata`. Conflicting row and
+sidecar uncertainty values are rejected. When `require_physical_uncertainty` is
+enabled and uncertainty is recorded per metric, every physical metric needs an
+uncertainty value. Guardian records and validates this metadata; it does not
+widen acceptance tolerances by the recorded uncertainty.
 
 ## Specification traceability and artifact bindings
 

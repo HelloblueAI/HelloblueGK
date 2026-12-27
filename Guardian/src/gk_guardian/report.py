@@ -17,7 +17,8 @@ from .io_safety import (
     read_regular_file,
     validate_filesystem_path,
 )
-from .models import GuardianReport
+from .models import GuardianReport, MetricVerification
+from .numeric_precision import format_group, format_pair
 from .output_safety import markdown_code, markdown_text, strip_terminal_controls
 from .vv_report import vv_markdown_lines
 
@@ -80,11 +81,64 @@ def _absolute_tolerance_lines(report: GuardianReport) -> list[str]:
         "| --- | --- | --- | ---: | ---: |",
     ]
     for m in metrics:
+        absolute_text, limit_text = format_pair(m.absolute_error, m.absolute_tolerance)
         lines.append(
             f"| {markdown_text(m.benchmark)} | {markdown_text(m.metric)} | {markdown_text(m.unit or 'MISSING')} | "
-            f"{markdown_text(_fmt_num(m.absolute_error))} | {markdown_text(_fmt_num(m.absolute_tolerance))} |"
+            f"{markdown_text(absolute_text)} | {markdown_text(limit_text)} |"
         )
     return lines
+
+
+def _metric_numbers(m: MetricVerification) -> list[str]:
+    measured, analytical = format_pair(m.measured, m.analytical)
+    errors = format_group(
+        [m.reported_relative_error, m.recomputed_relative_error, m.tolerance],
+        percent=True,
+    )
+    return [measured, analytical, *errors]
+
+
+def _typed_comparison_lines(report: GuardianReport) -> list[str]:
+    metrics = [
+        m for bench in report.benchmarks for m in bench.metrics
+        if m.comparison_mode != "equality"
+    ]
+    if not metrics:
+        return []
+    lines = [
+        "",
+        "### Typed Engineering Comparisons",
+        "",
+        "| Benchmark | Metric | Comparison Mode | Auditor Criterion and Result |",
+        "| --- | --- | --- | --- |",
+    ]
+    for m in metrics:
+        parts = []
+        for key, value in m.comparison.items():
+            rendered = _fmt_num(value) if value is None or isinstance(value, (int, float)) else str(value)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                rendered = format_group([float(value), *_related_values(m, key)])[0]
+            parts.append(f"{key}={rendered}")
+        description = ", ".join(parts) if parts else "No auditor criterion evaluated."
+        lines.append(
+            f"| {markdown_text(m.benchmark)} | {markdown_text(m.metric)} | "
+            f"{markdown_text(m.comparison_mode)} | {markdown_text(description)} |"
+        )
+    return lines
+
+
+def _related_values(m: MetricVerification, key: str) -> list[float]:
+    pairs = {
+        "upper_bound": m.measured,
+        "lower_bound": m.measured,
+        "margin_of_safety": m.comparison.get("min_margin_of_safety"),
+        "min_margin_of_safety": m.comparison.get("margin_of_safety"),
+        "reported_margin_of_safety": m.comparison.get("margin_of_safety"),
+        "error": m.comparison.get("max_error"),
+        "max_error": m.comparison.get("error"),
+    }
+    value = pairs.get(key)
+    return [float(value)] if isinstance(value, (int, float)) and not isinstance(value, bool) else []
 
 
 def _acceptance_description(source: str) -> str:
@@ -176,14 +230,18 @@ def render_markdown_report(report: GuardianReport) -> str:
                     )
                 ):
                     status_label = "UNVERIFIED"
+                measured_text, analytical_text, reported_text, recomputed_text, tolerance_text = (
+                    _metric_numbers(m)
+                )
                 lines.append(
                     f"| `{markdown_code(bench.name)}` | `{markdown_code(m.metric)}` | {markdown_text(unit_display)} | "
-                    f"{markdown_text(_fmt_num(m.measured))} | {markdown_text(_fmt_num(m.analytical))} | "
-                    f"{markdown_text(_fmt_pct(m.reported_relative_error))} | "
-                    f"{markdown_text(_fmt_pct(m.recomputed_relative_error))} | "
-                    f"{markdown_text(_fmt_pct(m.tolerance))} | **{markdown_text(status_label)}** |"
+                    f"{markdown_text(measured_text)} | {markdown_text(analytical_text)} | "
+                    f"{markdown_text(reported_text)} | "
+                    f"{markdown_text(recomputed_text)} | "
+                    f"{markdown_text(tolerance_text)} | **{markdown_text(status_label)}** |"
                 )
         lines.extend(_absolute_tolerance_lines(report))
+        lines.extend(_typed_comparison_lines(report))
     else:
         lines.append("_No benchmarks available to verify._")
 
