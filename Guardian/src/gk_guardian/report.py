@@ -280,6 +280,13 @@ class _ProtectedObject(dict):
         super().__init__(pairs)
         self.entries = pairs
 
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, _ProtectedObject):
+            return dict.__eq__(self, other) is True and self.entries == other.entries
+        return dict.__eq__(self, other)
+
+    __hash__ = None
+
 
 def _object_entries(value: Mapping[Any, Any]) -> list[tuple[Any, Any]]:
     if isinstance(value, _ProtectedObject):

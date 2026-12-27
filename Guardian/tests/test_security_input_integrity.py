@@ -16,7 +16,6 @@ import time
 import unittest
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from typing import Any, Iterator
-from unittest import mock
 
 from gk_guardian import checks, io_safety
 from gk_guardian.__main__ import main
@@ -237,7 +236,7 @@ class TestDirectoryAndArtifactContainment(SecurityFixture):
             yield from real_walk(top, *args, **kwargs)
             callback(PermissionError(13, "Permission denied", str(case / "private")))
 
-        with mock.patch.object(checks.os, "walk", side_effect=failing_walk):
+        with unittest.mock.patch.object(checks.os, "walk", side_effect=failing_walk):
             report = self.verify()
         self.assertNotEqual(report.verdict, VERIFIED)
         self.assertIn("DIRECTORY_TRAVERSAL_ERROR", self.codes(report))
@@ -269,7 +268,7 @@ class TestDirectoryAndArtifactContainment(SecurityFixture):
                         raise PermissionError(13, "Permission denied", str(private))
                     return real_scandir(path)
 
-                with mock.patch("os.scandir", side_effect=restricted):
+                with unittest.mock.patch("os.scandir", side_effect=restricted):
                     report = self.verify()
             else:
                 report = self.verify()
@@ -311,7 +310,7 @@ class TestDirectoryAndArtifactContainment(SecurityFixture):
             os.link(path, outside)
             return real_open(base, path, flags)
 
-        with mock.patch.object(io_safety, "_open_contained", side_effect=racing_open):
+        with unittest.mock.patch.object(io_safety, "_open_contained", side_effect=racing_open):
             report = self.verify()
         self.assertFailed(report, "ARTIFACT_HARDLINK_REJECTED")
         self.assertIsNone(report.artifacts[0].actual_sha256)
@@ -366,17 +365,17 @@ class TestDirectoryAndArtifactContainment(SecurityFixture):
 class TestBoundedInputs(SecurityFixture):
     def test_file_size_limits(self) -> None:
         self.save()
-        with mock.patch("gk_guardian.verifier.MAX_REPORT_BYTES", 32):
+        with unittest.mock.patch("gk_guardian.verifier.MAX_REPORT_BYTES", 32):
             self.assertFailed(verify_report_file(self.report_path), "INPUT_LIMIT_EXCEEDED")
-        with mock.patch("gk_guardian.policy.MAX_POLICY_BYTES", 8):
+        with unittest.mock.patch("gk_guardian.policy.MAX_POLICY_BYTES", 8):
             policy = load_evidence_policy(self.policy_path)
             self.assertTrue(policy.parse_errors)
             self.assertIn("exceeds", policy.parse_errors[0])
         csv_path, metadata = self.csv_inputs()
-        with mock.patch("gk_guardian.csv_adapter.MAX_METADATA_BYTES", 8):
+        with unittest.mock.patch("gk_guardian.csv_adapter.MAX_METADATA_BYTES", 8):
             report = verify_report_file(csv_path, metadata_path=metadata)
             self.assertFailed(report, "CORRUPTED_METADATA")
-        with mock.patch("gk_guardian.artifact_safety.MAX_ARTIFACT_BYTES", 4):
+        with unittest.mock.patch("gk_guardian.artifact_safety.MAX_ARTIFACT_BYTES", 4):
             self.assertFailed(self.verify(), "INPUT_LIMIT_EXCEEDED")
 
     def test_json_depth_limit_for_all_inputs(self) -> None:
@@ -407,24 +406,24 @@ class TestBoundedInputs(SecurityFixture):
         for label, content, constant, limit in cases:
             with self.subTest(label=label):
                 csv_path.write_text(content, encoding="utf-8")
-                with mock.patch("gk_guardian.csv_adapter." + constant, limit):
+                with unittest.mock.patch("gk_guardian.csv_adapter." + constant, limit):
                     report = verify_report_file(csv_path, metadata_path=metadata)
                 self.assertFailed(report, "INPUT_LIMIT_EXCEEDED")
 
     def test_metric_artifact_and_directory_count_limits(self) -> None:
         self.bench["measured"]["second_mm"] = 1.0
-        with mock.patch("gk_guardian.verification_safety.MAX_METRICS", 1):
+        with unittest.mock.patch("gk_guardian.verification_safety.MAX_METRICS", 1):
             self.assertFailed(self.verify(), "INPUT_LIMIT_EXCEEDED")
         del self.bench["measured"]["second_mm"]
 
         other = self.artifacts / "other.txt"
         other.write_text("other", encoding="utf-8")
         self.payload["artifacts"].append(self.entry("other.txt"))
-        with mock.patch("gk_guardian.verification_safety.MAX_ARTIFACTS", 1):
+        with unittest.mock.patch("gk_guardian.verification_safety.MAX_ARTIFACTS", 1):
             self.assertFailed(self.verify(), "INPUT_LIMIT_EXCEEDED")
 
         self.policy["require_full_artifacts_scan"] = True
-        with mock.patch("gk_guardian.checks.MAX_DIRECTORY_ENTRIES", 1):
+        with unittest.mock.patch("gk_guardian.checks.MAX_DIRECTORY_ENTRIES", 1):
             report = self.verify()
         self.assertNotEqual(report.verdict, VERIFIED)
         self.assertIn("DIRECTORY_TRAVERSAL_ERROR", self.codes(report))
@@ -671,7 +670,7 @@ class TestAtomicPrivateOutputs(SecurityFixture):
         destination.write_text("original", encoding="utf-8")
         for target in ("gk_guardian.io_safety.os.fsync", "gk_guardian.io_safety.os.replace"):
             with self.subTest(target=target):
-                with mock.patch(target, side_effect=OSError(28, "No space left on device")):
+                with unittest.mock.patch(target, side_effect=OSError(28, "No space left on device")):
                     code, _, err = self.cli("--json-out", str(destination))
                 self.assertEqual(code, 1)
                 self.assertNotIn("Traceback", err)
@@ -692,7 +691,7 @@ class TestAtomicPrivateOutputs(SecurityFixture):
             real_fsync(fd)
             destination.symlink_to(target)
 
-        with mock.patch("gk_guardian.io_safety.os.fsync", side_effect=swap):
+        with unittest.mock.patch("gk_guardian.io_safety.os.fsync", side_effect=swap):
             with self.assertRaises(io_safety.UnsafeDestinationError):
                 io_safety.atomic_write_private(destination, "new")
         self.assertEqual(target.read_text(encoding="utf-8"), "keep")

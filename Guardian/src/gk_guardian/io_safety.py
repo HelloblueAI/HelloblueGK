@@ -395,4 +395,5 @@ def atomic_write_private(path: str | Path, text: str) -> None:
         try:
             os.unlink(temp)
         except FileNotFoundError:
+            # A successful os.replace already moved the temporary file.
             pass

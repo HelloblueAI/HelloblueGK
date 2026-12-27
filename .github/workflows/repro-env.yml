@@ -52,6 +52,15 @@ jobs:
             -e GITHUB_JOB \
             hellobluegk-engineering
 
+      - name: Transfer reproduction output ownership to runner
+        if: always()
+        run: |
+          # Guardian writes private 0600 files. Transfer ownership without
+          # widening permissions so the runner can read and upload them.
+          if [ -d "$RUNNER_TEMP/repro-output" ]; then
+            sudo chown -hR "$(id -u):$(id -g)" "$RUNNER_TEMP/repro-output"
+          fi
+
       - name: Check reproduction outputs
         run: |
           OUT="$RUNNER_TEMP/repro-output"
