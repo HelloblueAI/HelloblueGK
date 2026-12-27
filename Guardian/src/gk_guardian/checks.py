@@ -76,7 +76,9 @@ _PHYSICAL_DETAIL_KEYS = frozenset(
         "sensor",
         "sensor_id",
         "instrument",
+        "instrument_id",
         "calibration_id",
+        "calibration_date",
         "test_stand",
         "hardware_serial",
         "specimen_id",
@@ -935,10 +937,8 @@ def classify_evidence(
         for mesh_key in ("element_type", "node_count", "element_count"):
             if mesh_key in bench.details:
                 sim_signals.append(f"numerical mesh metadata '{mesh_key}' in {bench.name}")
-        if bench.analytical:
-            sim_signals.append(f"analytical benchmark reference in {bench.name}")
-        for pkey in _PHYSICAL_DETAIL_KEYS:
-            if pkey in bench.details:
+        for pkey in sorted(_PHYSICAL_DETAIL_KEYS):
+            if pkey in bench.details or pkey in bench.raw:
                 phys_signals.append(f"physical test metadata '{pkey}' in {bench.name}")
 
     if sim_signals and phys_signals:

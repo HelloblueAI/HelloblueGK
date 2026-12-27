@@ -29,6 +29,14 @@ from .verification_safety import (
     report_content_problem,
     safe_source_path,
 )
+from .evidence_consistency import enforce_evidence_consistency
+from .vv_integration import (
+    adapt_physical_provenance,
+    annotate_benchmarks,
+    check_artifact_traceability,
+    check_engineering_metadata,
+    report_activity,
+)
 from .checks import (
     classify_evidence,
     verify_artifacts,
@@ -350,9 +358,15 @@ def _verify_report_data(
     ]
 
     evidence_cls, cls_findings = classify_evidence(normalized)
+    evidence_cls, cls_findings = enforce_evidence_consistency(
+        payload, normalized, evidence_cls, cls_findings
+    )
     all_findings.extend(cls_findings)
 
     provenance_checks, prov_findings = verify_provenance(normalized)
+    provenance_checks, prov_findings = adapt_physical_provenance(
+        payload, normalized, provenance_checks, prov_findings
+    )
     provenance_checks, prov_findings = apply_optional_provenance(
         resolved_policy, provenance_checks, prov_findings
     )
@@ -370,7 +384,14 @@ def _verify_report_data(
             resolved_policy is not None and resolved_policy.require_full_artifacts_scan
         ),
     )
+    artifact_entries, artifact_and_trace, traceability = check_artifact_traceability(
+        payload, normalized, resolved_policy, artifact_entries, art_findings, artifacts_dir
+    )
+    art_findings = artifact_and_trace
     all_findings.extend(art_findings)
+    vv_findings = check_engineering_metadata(payload, normalized, resolved_policy)
+    all_findings.extend(vv_findings)
+    bench_verifications = annotate_benchmarks(payload, normalized, bench_verifications)
 
     policy_findings = evaluate_evidence_policy(
         resolved_policy,
@@ -427,7 +448,7 @@ def _verify_report_data(
         policy_findings=policy_findings,
         extra_completeness=[
             f for f in csv_adapter_findings if f.code == "MISSING_EVIDENCE_TYPE"
-        ],
+        ] + vv_findings,
     )
     report = GuardianReport(
         guardian_schema_version=GUARDIAN_SCHEMA_VERSION,
@@ -446,6 +467,8 @@ def _verify_report_data(
         human_review=human_review,
         limitations=list(DOCUMENTED_LIMITATIONS),
         assessment=assessment,
+        vv_activity=report_activity(payload, bench_verifications),
+        traceability=traceability,
     )
     report = _record_policy(report, resolved_policy)
     if csv_findings is not None:

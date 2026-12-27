@@ -185,6 +185,8 @@ def _missing_anchor(anchor: EvidenceAnchor) -> bool:
 def _origin_is(classification: str) -> Condition:
     def check(anchors: tuple[EvidenceAnchor, ...]) -> bool:
         anchor = anchors[0]
+        if anchor.anchor_id != "data_origin":
+            return False
         if classification == "unknown":
             value = anchor.get("classification")
             return value not in ("simulated", "hybrid") and (
@@ -378,6 +380,17 @@ _TEMPLATES = (
     ExplanationTemplate(
         "origin_caveat", ("caveats",), ("data_origin",),
         "The recorded data origin is {classification}. {summary}", _origin_slots,
+        condition=lambda anchors: anchors[0].anchor_id == "data_origin",
+    ),
+    ExplanationTemplate(
+        "vv_activity_summary", ("evidence", "caveats"), ("data_origin",),
+        (
+            "The recorded V&V activity is {vv_activity}. "
+            "This classification does not replace qualified human engineering review."
+        ),
+        lambda anchors: {"vv_activity": str(anchors[0].get("recorded_vv_activities"))},
+        condition=lambda anchors: anchors[0].anchor_id == "vv_activity",
+        applicability="Only reports that declare a V&V activity.",
     ),
     ExplanationTemplate(
         "simulated_origin_caveat", ("caveats",), ("data_origin",),

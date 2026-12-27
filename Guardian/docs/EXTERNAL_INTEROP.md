@@ -139,6 +139,7 @@ object and may contain:
 - `generated_at_utc`, `git`, `ci`, `environment`, and `artifacts`: as defined above
 - `evidence_type`: evidence classification for the report; conflicts with CSV declarations are rejected
 - `description` and `source`: optional descriptive text
+- `vv_activity`, `traceability`, `benchmark_metadata`, and convergence, mesh, material, and physical measurement metadata: see [V&V activities and engineering metadata](#vv-activities-and-engineering-metadata)
 
 Unknown sidecar fields and duplicate JSON keys are rejected. Without a sidecar,
 Guardian adds no provenance or artifact hashes. The sidecar applies only to CSV
@@ -309,6 +310,104 @@ insignificant whitespace. Both values appear in the JSON and Markdown reports;
 they are `null` when no policy is supplied. The hash identifies the policy but does
 not by itself authenticate who selected it. Duplicate keys at any level of a
 policy file make the policy invalid.
+
+## V&V activities and engineering metadata
+
+Declare `vv_activity` at report level or on individual benchmarks. A benchmark
+declaration takes precedence over the report default. Allowed values are
+`code_verification`, `solution_verification`, and `physical_validation`.
+Unrecognized values fail with `INVALID_VV_ACTIVITY`. Physical validation must
+refer to physical measurements; code and solution verification must refer to
+simulations. JSON and Markdown reports show the activity and evidence type of
+each benchmark.
+
+The same fields can be placed in the CSV metadata sidecar. Use the sidecar's
+`benchmark_metadata` object, keyed by CSV benchmark name, for per-benchmark
+metadata, or use the optional CSV column `vv_activity`. JSON benchmarks may also
+place these fields in `details`.
+
+Regardless of policy, Guardian fails when the input explicitly records:
+
+- `converged: false` or a non-converged `solver_status`, such as `not converged`,
+  `diverged`, or `failed` (`SOLVER_NONCONVERGENCE`);
+- negative, non-finite, or non-numeric `uncertainty` or `measurement_uncertainty`
+  (`INVALID_MEASUREMENT_UNCERTAINTY`);
+- a non-positive or invalid elastic, shear, or bulk modulus, including
+  `youngs_modulus`, `elastic_modulus`, and unit-suffixed variants such as
+  `young_modulus_gpa` (`INVALID_MATERIAL_PROPERTY`).
+
+| Policy field | Requirement when enabled |
+| --- | --- |
+| `required_vv_activities` | Every benchmark must declare or inherit one of the listed V&V activities. |
+| `require_solver_convergence` | Every simulated benchmark needs `converged: true` and a finite non-negative residual (`residual_norm`, `residual`, `final_residual`, or `residuals`). These may be nested in `convergence`. |
+| `require_mesh_metadata` | Every simulated benchmark needs a positive `node_count`, `element_count`, `cell_count`, `mesh_size`, `element_size`, `time_step`, `timestep`, or `dt`, directly or in `mesh` or `discretization`. |
+| `require_physical_uncertainty` | Every physical benchmark needs an instrument or sensor identifier, `calibration_id`, ISO-8601 `calibration_date`, and a finite non-negative uncertainty. |
+| `require_spec_traceability` | Every benchmark must be linked to a verified specification with matching `case_id`, `revision`, and `load_case_id`. |
+
+These policy fields are optional and disabled by default. Guardian checks the
+recorded metadata; it does not independently rerun a solver or establish mesh
+convergence.
+
+### Consistent evidence types and physical provenance
+
+Every benchmark's declared evidence type and its solver, mesh, instrument, or
+sensor signals must agree with the report's `evidence_type`, for both JSON and
+CSV. A `hybrid` report must contain both simulated and physical evidence.
+Conflicts fail with `CONTRADICTORY_EVIDENCE_TYPE`.
+
+An analytical reference alone does not make a benchmark simulated. A physical
+measurement may therefore be compared with an analytical value. Physical
+benchmarks can record `instrument_id`, `sensor_id`, `calibration_id`, and
+`calibration_date`. Physical-only reports do not require solver provenance by
+default, but an explicit `required_provenance_fields` entry for
+`environment.solver` or `solver_version` is still enforced.
+
+## Specification traceability and artifact bindings
+
+Required artifacts and all specification artifacts must be non-empty. An empty
+one fails with `EMPTY_REQUIRED_ARTIFACT`, even if its recorded hash matches.
+Optional empty marker files remain allowed.
+
+If a manifest entry declares `benchmark` or a list `benchmarks`, every named
+benchmark must exist in the report; otherwise Guardian reports
+`ARTIFACT_BENCHMARK_MISMATCH` and the artifact cannot satisfy a required role.
+An artifact with neither field is treated as shared.
+
+Link results to their specification with optional `traceability` metadata on the
+report, on a benchmark, or in the CSV sidecar:
+
+```json
+{
+  "traceability": {
+    "case_id": "CASE-1",
+    "revision": "2",
+    "load_case_id": "LC-1",
+    "spec_artifact": "spec.txt",
+    "spec_sha256": "<64-character SHA-256 of spec.txt>"
+  }
+}
+```
+
+The specification can contain corresponding plain-text lines:
+
+```text
+case_id: CASE-1
+revision: 2
+load_case_id: LC-1
+```
+
+A JSON specification object with the same fields is also supported.
+`spec_artifact` is the manifest path of a specification artifact, identified by
+a role such as `input_specification` or `specification`. If it is omitted,
+Guardian selects the single specification artifact in the manifest.
+
+Whenever traceability records `spec_sha256`, it must match the verified
+specification (`SPEC_SHA256_MISMATCH` otherwise). Identifiers recorded in both
+the results and the specification must agree (`SPEC_TRACEABILITY_MISMATCH`
+otherwise). With `require_spec_traceability: true`, all three identifiers must
+be present in both places and every benchmark must be covered by the linked
+verified specification. Record `spec_sha256` as well to detect any change to the
+specification content.
 
 ## Three separate assessments
 

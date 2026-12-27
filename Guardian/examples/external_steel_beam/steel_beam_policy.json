@@ -1,5 +1,5 @@
 {
-  "policy_version": "1.1.0",
+  "policy_version": "1.2.0",
   "name": "external-steel-beam-policy",
   "description": "Required evidence for an offline structural simulation exported by an external tool.",
   "required_evidence_types": [
@@ -48,5 +48,9 @@
         "expected_unit": "kN"
       }
     }
-  }
+  },
+  "required_vv_activities": [
+    "code_verification"
+  ],
+  "require_spec_traceability": true
 }

@@ -289,6 +289,24 @@ def _summary_anchors(report: VerificationReport) -> list[EvidenceAnchor]:
             summary=cls.summary,
         )
     )
+    if report.vv_activity is not None:
+        activities = [
+            {"benchmark_index": i, "vv_activity": b.vv_activity}
+            for i, b in enumerate(report.benchmarks)
+        ]
+        recorded = ", ".join(
+            dict.fromkeys(b.vv_activity or "not declared" for b in report.benchmarks)
+        ) or report.vv_activity
+        anchors.append(
+            make_anchor(
+                "vv_activity",
+                "data_origin",
+                f"The recorded V&V activity is {recorded}.",
+                vv_activity=report.vv_activity,
+                recorded_vv_activities=recorded,
+                benchmark_vv_activities=activities,
+            )
+        )
     return anchors
 
 

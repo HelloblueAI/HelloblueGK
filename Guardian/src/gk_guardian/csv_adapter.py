@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 from .adapters import normalize_input
+from .csv_vv import VV_METADATA_FIELDS, apply_benchmark_metadata
 from .checks import verify_benchmark
 from .io_safety import (
     MAX_CSV_COLUMNS,
@@ -45,9 +46,10 @@ OPTIONAL_COLUMNS = (
     "measured_unit",
     "analytical_unit",
     "reference_unit",
+    "vv_activity",
 )
 ALLOWED_COLUMNS = frozenset(REQUIRED_COLUMNS + OPTIONAL_COLUMNS)
-CONSISTENCY_COLUMNS = ("solver", "solver_version", "evidence_type")
+CONSISTENCY_COLUMNS = ("solver", "solver_version", "evidence_type", "vv_activity")
 
 METADATA_OBJECT_FIELDS = ("git", "ci", "environment")
 METADATA_FIELDS = frozenset(
@@ -61,8 +63,9 @@ METADATA_FIELDS = frozenset(
         "evidence_type",
         "description",
         "source",
+        "benchmark_metadata",
     }
-)
+) | VV_METADATA_FIELDS
 
 _NUMBER_RE = re.compile(
     r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
@@ -380,14 +383,8 @@ def _apply_evidence_types(
     sidecar = payload.get("evidence_type", "").strip()
 
     if sidecar:
-        side = _canonical_evidence(sidecar)
-        for value in sorted(canonical):
-            if value != side and side != "hybrid":
-                raise _fail(
-                    "CONFLICTING_CSV_METADATA",
-                    f"Metadata evidence_type {sidecar!r} conflicts with CSV "
-                    f"evidence_type {value!r}.",
-                )
+        # Preserve both declarations; the shared verifier reports contradictions
+        # for JSON and CSV using the same evidence-consistency checks.
         return []
 
     if len(canonical) == 1:
@@ -444,6 +441,9 @@ def parse_csv_report(
     payload: dict[str, Any] = {}
     if metadata is not None:
         payload.update(_validate_metadata(metadata))
+    problem = apply_benchmark_metadata(payload, benchmarks)
+    if problem is not None:
+        raise _fail("INVALID_METADATA", problem)
     payload["benchmarks"] = benchmarks
     findings.extend(_apply_evidence_types(payload, benchmarks))
     return payload, findings

@@ -549,7 +549,7 @@ class TestContradictoryExternalReports(ExternalInteropTestCase):
         meta = self._load(self.meta)
         meta["evidence_type"] = "physical_measurement"
         self._save(self.meta, meta)
-        self._assert_rejected("CONFLICTING_CSV_METADATA")
+        self._assert_rejected("CONTRADICTORY_EVIDENCE_TYPE")
 
     def test_physical_measurement_claim_with_solver_signals(self) -> None:
         rows = self._rows()

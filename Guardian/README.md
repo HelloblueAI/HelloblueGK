@@ -140,6 +140,26 @@ keys anywhere in a policy file are rejected. See
 [External Interoperability](docs/EXTERNAL_INTEROP.md#auditor-controlled-acceptance-criteria)
 for details.
 
+## V&V Activities and Specification Traceability
+
+Reports and benchmarks can declare `vv_activity` as `code_verification`,
+`solution_verification`, or `physical_validation`. Guardian always fails on
+recorded solver nonconvergence, invalid measurement uncertainty, and non-physical
+material moduli. Auditor policies can require V&V activities, solver convergence,
+mesh metadata, and physical calibration and uncertainty metadata.
+
+Each benchmark's evidence type must agree with the report, and hybrid reports
+must include both simulated and physical evidence. Physical measurements can be
+compared with analytical references and use instrument and calibration provenance
+instead of default solver provenance.
+
+Required artifacts cannot be empty, and declared artifact bindings must name
+existing benchmarks. Optional `traceability` metadata links results to a
+specification by `case_id`, `revision`, `load_case_id`, and `spec_sha256`; set
+`require_spec_traceability` in the policy to make this linkage mandatory.
+See [External Interoperability](docs/EXTERNAL_INTEROP.md#vv-activities-and-engineering-metadata)
+for details.
+
 ## Evidence-Grounded Explanations (Phase 3)
 
 Add `--explain` to a verification command to generate an optional, offline,

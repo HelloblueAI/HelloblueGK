@@ -19,6 +19,7 @@ from .io_safety import (
 )
 from .models import GuardianReport
 from .output_safety import markdown_code, markdown_text, strip_terminal_controls
+from .vv_report import vv_markdown_lines
 
 _PROTECTED_PATH_KEYS = frozenset(
     {
@@ -145,6 +146,7 @@ def render_markdown_report(report: GuardianReport) -> str:
         f"- **Is Physical Hardware Measurement:** `{markdown_code(report.evidence_classification.is_physical_measurement)}`",
         f"- **Assessment:** {markdown_text(report.evidence_classification.summary)}",
         "",
+        *vv_markdown_lines(report),
         "## Independent Metric Verification",
         "",
     ]

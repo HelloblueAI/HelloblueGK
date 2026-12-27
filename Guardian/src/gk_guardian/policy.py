@@ -33,6 +33,7 @@ from .acceptance import (
     matches_benchmark,
     parse_acceptance_criteria,
 )
+from .vv_traceability import parse_vv_policy, vv_policy_errors
 from .models import (
     EVIDENCE_HYBRID,
     EVIDENCE_PHYSICAL,
@@ -63,6 +64,11 @@ KNOWN_POLICY_KEYS = frozenset(
         "require_full_artifacts_scan",
         "requirements",
         "optional_provenance_fields",
+        "required_vv_activities",
+        "require_solver_convergence",
+        "require_mesh_metadata",
+        "require_physical_uncertainty",
+        "require_spec_traceability",
     }
 )
 
@@ -126,6 +132,11 @@ class EvidencePolicy:
     acceptance_criteria: tuple[AcceptanceCriterion, ...] = ()
     policy_sha256: str | None = None
     require_full_artifacts_scan: bool = False
+    required_vv_activities: tuple[str, ...] = ()
+    require_solver_convergence: bool = False
+    require_mesh_metadata: bool = False
+    require_physical_uncertainty: bool = False
+    require_spec_traceability: bool = False
 
 
 def _normalize_policy_rel_path(raw: str) -> str | None:
@@ -430,6 +441,7 @@ def parse_evidence_policy(
 
     normalized_paths = _parse_policy_artifact_paths(data, errors)
     full_scan = _parse_full_scan(data, errors)
+    vv_options = parse_vv_policy(data, errors)
 
     dir_cov_raw = data.get("require_complete_directory_coverage", True)
     if not isinstance(dir_cov_raw, bool):
@@ -464,6 +476,7 @@ def parse_evidence_policy(
         required_metrics=required_metrics,
         acceptance_criteria=acceptance_criteria,
         policy_sha256=policy_sha256,
+        **vv_options,
     )
 
 
@@ -528,6 +541,7 @@ def directory_policy_errors(policy: EvidencePolicy) -> list[str]:
             errors.append(
                 f"Policy field '{name}' must be a boolean, got {type(value).__name__}."
             )
+    errors.extend(vv_policy_errors(policy))
     if policy.require_full_artifacts_scan is True and policy.require_complete_directory_coverage is False:
         errors.append(
             "Policy field 'require_full_artifacts_scan' cannot be enabled when "
@@ -902,7 +916,11 @@ def _evaluate_policy_artifact_roles(
             entry
             for entry in artifacts
             if entry.role == req.role
-            and (req.benchmark is None or entry.benchmark == req.benchmark)
+            and (
+                req.benchmark is None
+                or entry.benchmark == req.benchmark
+                or req.benchmark in entry.benchmarks
+            )
         ]
         label = f"{req.benchmark}.{req.role}" if req.benchmark else req.role
         subject = f"policy.artifact_role.{label}"
