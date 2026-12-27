@@ -97,3 +97,37 @@ jobs:
               sys.exit(f"Unexpected external demo result: {actual}")
           PY
           echo "GUARDIAN_PHASE2_DEMO_PASSED"
+
+      - name: Run external steel beam explanation smoke check
+        env:
+          PYTHONPATH: Guardian/src
+        run: |
+          set -euo pipefail
+          D=Guardian/examples/external_steel_beam
+          python3 -m gk_guardian verify "$D/steel_beam_results.csv" \
+            --metadata "$D/steel_beam_metadata.json" \
+            --artifacts-dir "$D" \
+            --policy "$D/steel_beam_policy.json" \
+            --explain \
+            --explain-json "$RUNNER_TEMP/steel-beam-explanation.json" \
+            --explain-markdown "$RUNNER_TEMP/steel-beam-explanation.md" \
+            --prompt-bundle "$RUNNER_TEMP/steel-beam-prompt.json" \
+            --md-out "$RUNNER_TEMP/steel-beam-explained-report.md"
+          diff -u "$D/steel_beam_guardian_report.md" "$RUNNER_TEMP/steel-beam-explained-report.md"
+          python3 - "$RUNNER_TEMP/steel-beam-explanation.json" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              result = json.load(handle)
+          if result["status"] != "GROUNDED" or result["violations"]:
+              sys.exit(f"Unexpected explanation result: {result['status']}")
+          explanation = result["explanation"]
+          if explanation["verdict"] != "VERIFIED_REQUIRES_HUMAN_REVIEW":
+              sys.exit("Explanation changed the authoritative verdict.")
+          if not explanation["claims"] or any(
+              not claim["evidence_refs"] for claim in explanation["claims"]
+          ):
+              sys.exit("Explanation contains missing or uncited claims.")
+          PY
+          echo "GUARDIAN_PHASE3_DEMO_PASSED"
