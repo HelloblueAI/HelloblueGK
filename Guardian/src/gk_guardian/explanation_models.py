@@ -180,6 +180,9 @@ class ExplanationResult:
     explanation: GroundedExplanation | None
     violations: tuple[GroundingViolation, ...]
     provider_name: str
+    # Derived from the authoritative report after validation; never supplied by a provider.
+    audit_entries: tuple[Any, ...] = ()
+    claim_citations: tuple[Any, ...] = ()
 
 
 def make_anchor(anchor_id: str, kind: str, statement: str, **facts: Any) -> EvidenceAnchor:

@@ -17,6 +17,7 @@ from .explanation_models import (
     report_fingerprint,
     required_caveats,
 )
+from .explanation_safety import check_explanation_safety
 from .grounding_semantics import check_semantics
 from .grounding_structure import normalize_explanation
 from .grounding_text import check_assertions, check_numbers, check_references
@@ -94,6 +95,9 @@ def _check_claim(
                 )
             )
     violations.extend(check_assertions(claim, cited, catalog, index))
+    # Check the full text: quoting recorded evidence must not legitimize an
+    # injected instruction, an engineering approval, or a design recommendation.
+    violations.extend(check_explanation_safety(claim.text, index))
     remaining = _remove_canonical(claim, cited, caveats)
     if not remaining:
         return violations

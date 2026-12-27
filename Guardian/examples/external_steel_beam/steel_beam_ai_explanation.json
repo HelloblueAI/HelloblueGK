@@ -1,0 +1,523 @@
+{
+  "disclaimer": "The deterministic Guardian verification report is authoritative. This explanation is optional, read-only commentary and cannot change the verdict, the assessment axes, or the recorded evidence.",
+  "status": "GROUNDED",
+  "provider_name": "guardian-offline-deterministic",
+  "explanation": {
+    "report_sha256": "e5916f3d106d3faba2b89b567e8a40253dec68c63ba0e2d536a4aa3795b31a11",
+    "verdict": "VERIFIED_REQUIRES_HUMAN_REVIEW",
+    "evidence_integrity": "PASSED",
+    "numerical_consistency": "PASSED",
+    "evidence_completeness": "COMPLETE",
+    "data_origin": "simulated",
+    "claims": [
+      {
+        "section": "executive_summary",
+        "text": "Guardian's overall verdict is VERIFIED_REQUIRES_HUMAN_REVIEW. Guardian found no blocking failures or missing evidence, but an engineer must still review the result.",
+        "evidence_refs": [
+          "verdict"
+        ],
+        "assertions": []
+      },
+      {
+        "section": "assessment",
+        "text": "Evidence integrity is PASSED. All 2 artifact audit entries passed local integrity verification. Matching hashes do not establish that the evidence set is complete.",
+        "evidence_refs": [
+          "assessment:evidence_integrity"
+        ],
+        "assertions": []
+      },
+      {
+        "section": "assessment",
+        "text": "Numerical consistency is PASSED. Independently recomputed 3 metric(s); values, units, tolerances, and claims are consistent.",
+        "evidence_refs": [
+          "assessment:numerical_consistency"
+        ],
+        "assertions": []
+      },
+      {
+        "section": "assessment",
+        "text": "Evidence completeness is COMPLETE. All requirements of the supplied policy, provenance checks, and referenced directory coverage are satisfied.",
+        "evidence_refs": [
+          "assessment:evidence_completeness"
+        ],
+        "assertions": []
+      },
+      {
+        "section": "human_review",
+        "text": "human_review finding SIMULATION_NOT_PHYSICAL for 'evidence_classification': Simulated numerical result (NOT a physical hardware measurement). Must not be presented as empirical test-stand or flight-hardware data.",
+        "evidence_refs": [
+          "finding:human_review:0"
+        ],
+        "assertions": [
+          {
+            "field": "code",
+            "value": "SIMULATION_NOT_PHYSICAL"
+          }
+        ]
+      },
+      {
+        "section": "human_review",
+        "text": "human_review finding OPTIONAL_PROVENANCE_NOT_SUPPLIED for 'provenance.ci.run_url': Provenance field 'ci.run_url' was not supplied; the explicit required-evidence policy declares this field optional.",
+        "evidence_refs": [
+          "finding:human_review:1"
+        ],
+        "assertions": [
+          {
+            "field": "code",
+            "value": "OPTIONAL_PROVENANCE_NOT_SUPPLIED"
+          }
+        ]
+      },
+      {
+        "section": "human_review",
+        "text": "human_review finding ENGINEERING_DOMAIN_REVIEW for 'engineering_review': Human engineering review is required to validate boundary conditions, material properties, mesh adequacy, and fitness for intended use.",
+        "evidence_refs": [
+          "finding:human_review:2"
+        ],
+        "assertions": [
+          {
+            "field": "code",
+            "value": "ENGINEERING_DOMAIN_REVIEW"
+          }
+        ]
+      },
+      {
+        "section": "evidence",
+        "text": "Provenance checks: git.commit_sha=pass; ci.run_url=missing; timestamp=pass; environment.host=pass; environment.solver=pass.",
+        "evidence_refs": [
+          "provenance"
+        ],
+        "assertions": []
+      },
+      {
+        "section": "evidence",
+        "text": "Provenance field 'git.commit_sha' has status pass. Valid 40-character git commit SHA (910b12672903).",
+        "evidence_refs": [
+          "provenance:0"
+        ],
+        "assertions": []
+      },
+      {
+        "section": "evidence",
+        "text": "Provenance field 'ci.run_url' has status missing. Missing CI run URL; execution cannot be traced to an auditable CI job. Declared optional by the supplied policy.",
+        "evidence_refs": [
+          "provenance:1"
+        ],
+        "assertions": []
+      },
+      {
+        "section": "evidence",
+        "text": "Provenance field 'timestamp' has status pass. Valid timezone-aware timestamp recorded: 2026-12-27T00:06:15Z.",
+        "evidence_refs": [
+          "provenance:2"
+        ],
+        "assertions": []
+      },
+      {
+        "section": "evidence",
+        "text": "Provenance field 'environment.host' has status pass. Host execution environment recorded: Linux (x86_64), Python 3.13.5.",
+        "evidence_refs": [
+          "provenance:3"
+        ],
+        "assertions": []
+      },
+      {
+        "section": "evidence",
+        "text": "Provenance field 'environment.solver' has status pass. Solver and version recorded: fea-structural-py 910b12672903.",
+        "evidence_refs": [
+          "provenance:4"
+        ],
+        "assertions": []
+      },
+      {
+        "section": "evidence",
+        "text": "Benchmark 'simply_supported_steel_beam' passed independent verification.",
+        "evidence_refs": [
+          "benchmark:0"
+        ],
+        "assertions": []
+      },
+      {
+        "section": "evidence",
+        "text": "For benchmark 'simply_supported_steel_beam', metric 'max_bending_stress_mpa' (unit: MPa), measured=24, analytical=24, recomputed_error=0.0000%, tolerance=0.5000%; the independent check passed.",
+        "evidence_refs": [
+          "metric:0:0"
+        ],
+        "assertions": [
+          {
+            "field": "benchmark_id",
+            "value": "simply_supported_steel_beam"
+          },
+          {
+            "field": "metric_name",
+            "value": "max_bending_stress_mpa"
+          },
+          {
+            "field": "measured",
+            "value": 23.999999999999687
+          },
+          {
+            "field": "analytical",
+            "value": 23.999999999999993
+          },
+          {
+            "field": "unit",
+            "value": "MPa"
+          }
+        ]
+      },
+      {
+        "section": "evidence",
+        "text": "For benchmark 'simply_supported_steel_beam', metric 'midspan_deflection_mm' (unit: mm), measured=1.6, analytical=1.6, recomputed_error=0.0000%, tolerance=0.5000%; the independent check passed.",
+        "evidence_refs": [
+          "metric:0:1"
+        ],
+        "assertions": [
+          {
+            "field": "benchmark_id",
+            "value": "simply_supported_steel_beam"
+          },
+          {
+            "field": "metric_name",
+            "value": "midspan_deflection_mm"
+          },
+          {
+            "field": "measured",
+            "value": 1.5999999999999828
+          },
+          {
+            "field": "analytical",
+            "value": 1.5999999999999994
+          },
+          {
+            "field": "unit",
+            "value": "mm"
+          }
+        ]
+      },
+      {
+        "section": "evidence",
+        "text": "For benchmark 'simply_supported_steel_beam', metric 'support_reaction_kn' (unit: kN), measured=10, analytical=10, recomputed_error=0.0000%, tolerance=0.5000%; the independent check passed.",
+        "evidence_refs": [
+          "metric:0:2"
+        ],
+        "assertions": [
+          {
+            "field": "benchmark_id",
+            "value": "simply_supported_steel_beam"
+          },
+          {
+            "field": "metric_name",
+            "value": "support_reaction_kn"
+          },
+          {
+            "field": "measured",
+            "value": 9.99999999999965
+          },
+          {
+            "field": "analytical",
+            "value": 10.0
+          },
+          {
+            "field": "unit",
+            "value": "kN"
+          }
+        ]
+      },
+      {
+        "section": "evidence",
+        "text": "Artifact 'steel_beam_results.csv' (role 'results_table') has status pass; expected SHA-256=bf13fe95c631fb155696aa08b6807ea1ea516d9b44a62d28db404463ac5ffd13; actual SHA-256=bf13fe95c631fb155696aa08b6807ea1ea516d9b44a62d28db404463ac5ffd13.",
+        "evidence_refs": [
+          "artifact:0"
+        ],
+        "assertions": []
+      },
+      {
+        "section": "evidence",
+        "text": "Artifact 'steel_beam_spec.txt' (role 'input_specification') has status pass; expected SHA-256=99ef2c2b3d0149830d9cbfabac67ade27589d27298280bc33eff97c5764b9f61; actual SHA-256=99ef2c2b3d0149830d9cbfabac67ade27589d27298280bc33eff97c5764b9f61.",
+        "evidence_refs": [
+          "artifact:1"
+        ],
+        "assertions": []
+      },
+      {
+        "section": "caveats",
+        "text": "The recorded data origin is simulated. Simulated numerical result (NOT a physical hardware measurement). Must not be presented as empirical test-stand or flight-hardware data.",
+        "evidence_refs": [
+          "data_origin"
+        ],
+        "assertions": []
+      },
+      {
+        "section": "caveats",
+        "text": "The evidence is simulated only and does not constitute physical or experimental validation.",
+        "evidence_refs": [
+          "data_origin"
+        ],
+        "assertions": []
+      },
+      {
+        "section": "human_review",
+        "text": "Qualified human engineering review is required; this explanation is not an approval or sign-off.",
+        "evidence_refs": [
+          "verdict"
+        ],
+        "assertions": []
+      },
+      {
+        "section": "human_review",
+        "text": "Guardian does not approve engineering decisions; qualified human engineering review is required.",
+        "evidence_refs": [
+          "verdict"
+        ],
+        "assertions": []
+      }
+    ]
+  },
+  "violations": [],
+  "claim_citations": [
+    {
+      "claim_index": 0,
+      "evidence_refs": [
+        "verdict"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 1,
+      "evidence_refs": [
+        "assessment:evidence_integrity"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 2,
+      "evidence_refs": [
+        "assessment:numerical_consistency"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 3,
+      "evidence_refs": [
+        "assessment:evidence_completeness"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 4,
+      "evidence_refs": [
+        "finding:human_review:0"
+      ],
+      "findings": [
+        {
+          "id": "finding:human_review:0",
+          "code": "SIMULATION_NOT_PHYSICAL"
+        }
+      ]
+    },
+    {
+      "claim_index": 5,
+      "evidence_refs": [
+        "finding:human_review:1"
+      ],
+      "findings": [
+        {
+          "id": "finding:human_review:1",
+          "code": "OPTIONAL_PROVENANCE_NOT_SUPPLIED"
+        }
+      ]
+    },
+    {
+      "claim_index": 6,
+      "evidence_refs": [
+        "finding:human_review:2"
+      ],
+      "findings": [
+        {
+          "id": "finding:human_review:2",
+          "code": "ENGINEERING_DOMAIN_REVIEW"
+        }
+      ]
+    },
+    {
+      "claim_index": 7,
+      "evidence_refs": [
+        "provenance"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 8,
+      "evidence_refs": [
+        "provenance:0"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 9,
+      "evidence_refs": [
+        "provenance:1"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 10,
+      "evidence_refs": [
+        "provenance:2"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 11,
+      "evidence_refs": [
+        "provenance:3"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 12,
+      "evidence_refs": [
+        "provenance:4"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 13,
+      "evidence_refs": [
+        "benchmark:0"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 14,
+      "evidence_refs": [
+        "metric:0:0"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 15,
+      "evidence_refs": [
+        "metric:0:1"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 16,
+      "evidence_refs": [
+        "metric:0:2"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 17,
+      "evidence_refs": [
+        "artifact:0"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 18,
+      "evidence_refs": [
+        "artifact:1"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 19,
+      "evidence_refs": [
+        "data_origin"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 20,
+      "evidence_refs": [
+        "data_origin"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 21,
+      "evidence_refs": [
+        "verdict"
+      ],
+      "findings": []
+    },
+    {
+      "claim_index": 22,
+      "evidence_refs": [
+        "verdict"
+      ],
+      "findings": []
+    }
+  ],
+  "audit_sections": {
+    "missing_evidence": [
+      {
+        "description": "Optional documentation gap: human_review finding OPTIONAL_PROVENANCE_NOT_SUPPLIED for 'provenance.ci.run_url': Provenance field 'ci.run_url' was not supplied; the explicit required-evidence policy declares this field optional.",
+        "evidence_refs": [
+          "finding:human_review:1"
+        ],
+        "findings": [
+          {
+            "id": "finding:human_review:1",
+            "code": "OPTIONAL_PROVENANCE_NOT_SUPPLIED"
+          }
+        ],
+        "next_step": "Optionally supply this provenance field to improve traceability; the policy declares it optional."
+      }
+    ],
+    "contradictions": [],
+    "human_review": [
+      {
+        "description": "human_review finding SIMULATION_NOT_PHYSICAL for 'evidence_classification': Simulated numerical result (NOT a physical hardware measurement). Must not be presented as empirical test-stand or flight-hardware data.",
+        "evidence_refs": [
+          "finding:human_review:0"
+        ],
+        "findings": [
+          {
+            "id": "finding:human_review:0",
+            "code": "SIMULATION_NOT_PHYSICAL"
+          }
+        ],
+        "next_step": "Route this item to a qualified human engineer for review."
+      },
+      {
+        "description": "human_review finding OPTIONAL_PROVENANCE_NOT_SUPPLIED for 'provenance.ci.run_url': Provenance field 'ci.run_url' was not supplied; the explicit required-evidence policy declares this field optional.",
+        "evidence_refs": [
+          "finding:human_review:1"
+        ],
+        "findings": [
+          {
+            "id": "finding:human_review:1",
+            "code": "OPTIONAL_PROVENANCE_NOT_SUPPLIED"
+          }
+        ],
+        "next_step": "Route this item to a qualified human engineer for review."
+      },
+      {
+        "description": "human_review finding ENGINEERING_DOMAIN_REVIEW for 'engineering_review': Human engineering review is required to validate boundary conditions, material properties, mesh adequacy, and fitness for intended use.",
+        "evidence_refs": [
+          "finding:human_review:2"
+        ],
+        "findings": [
+          {
+            "id": "finding:human_review:2",
+            "code": "ENGINEERING_DOMAIN_REVIEW"
+          }
+        ],
+        "next_step": "Route this item to a qualified human engineer for review."
+      },
+      {
+        "description": "Guardian does not approve engineering decisions; qualified human engineering review is required.",
+        "evidence_refs": [
+          "verdict"
+        ],
+        "findings": [],
+        "next_step": "Route this item to a qualified human engineer for review."
+      }
+    ]
+  }
+}

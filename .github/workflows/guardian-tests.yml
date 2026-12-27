@@ -130,4 +130,6 @@ jobs:
           ):
               sys.exit("Explanation contains missing or uncited claims.")
           PY
+          diff -u "$D/steel_beam_ai_explanation.json" "$RUNNER_TEMP/steel-beam-explanation.json"
+          diff -u "$D/steel_beam_ai_explanation.md" "$RUNNER_TEMP/steel-beam-explanation.md"
           echo "GUARDIAN_PHASE3_DEMO_PASSED"
