@@ -13,6 +13,14 @@
     "machine": "x86_64",
     "python_version": "3.13.5"
   },
+  "vv_activity": "code_verification",
+  "traceability": {
+    "case_id": "steel-beam-demo",
+    "revision": "1",
+    "load_case_id": "midspan-point-load-20000N",
+    "spec_artifact": "steel_beam_spec.txt",
+    "spec_sha256": "91a403827c8db5650285dbc07339e2489fe232dd6511c935e710f6a062cb2a21"
+  },
   "artifacts": [
     {
       "benchmark": "simply_supported_steel_beam",
@@ -25,8 +33,8 @@
       "benchmark": "simply_supported_steel_beam",
       "role": "input_specification",
       "path": "steel_beam_spec.txt",
-      "size_bytes": 1026,
-      "sha256": "99ef2c2b3d0149830d9cbfabac67ade27589d27298280bc33eff97c5764b9f61"
+      "size_bytes": 1104,
+      "sha256": "91a403827c8db5650285dbc07339e2489fe232dd6511c935e710f6a062cb2a21"
     }
   ]
 }

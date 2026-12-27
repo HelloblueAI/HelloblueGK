@@ -7,9 +7,9 @@
 - **Source Path:** `Guardian/examples/external_steel_beam/steel_beam_results.csv`
 - **Original Claimed `ok`:** `None`
 - **Independent Numerical Verification:** `PASS`
-- **Findings Summary:** 24 passed, 0 failed, 0 missing, 3 human review item(s)
-- **Policy Version:** `1.1.0`
-- **Policy SHA-256:** `08c3714a2a06fff18b4e5f8b673c3b9229cea4272adc32007c705569988d6ad0`
+- **Findings Summary:** 26 passed, 0 failed, 0 missing, 3 human review item(s)
+- **Policy Version:** `1.2.0`
+- **Policy SHA-256:** `a7b79a4828a51e499439338b30e054853468eb52b6016d9667f1b2c5e174d4cc`
 - **Acceptance Criteria Source:** Auditor policy acceptance criteria (authoritative).
 
 ## Assessment Summary
@@ -27,6 +27,20 @@
 - **Inferred from Signals:** `simulated`
 - **Is Physical Hardware Measurement:** `False`
 - **Assessment:** Simulated numerical result (NOT a physical hardware measurement). Must not be presented as empirical test-stand or flight-hardware data.
+
+## Verification and Validation Activities
+
+- **V&V activity:** `code_verification`
+
+| Benchmark | Evidence Type | V&V Activity |
+| --- | --- | --- |
+| `simply_supported_steel_beam` | `simulated` | `code_verification` |
+
+### Specification Traceability
+
+| Scope | Case ID | Revision | Load Case ID | Specification | SHA-256 | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| `traceability` | `steel-beam-demo` | `1` | `midspan-point-load-20000N` | `steel_beam_spec.txt` | `91a403827c8d...` | verified |
 
 ## Independent Metric Verification
 
@@ -51,7 +65,7 @@
 | Benchmark | Role | Path | Status | SHA-256 | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `simply_supported_steel_beam` | `results_table` | `steel_beam_results.csv` | **PASS** | `bf13fe95c631...` | SHA-256 verified (bf13fe95c631...). |
-| `simply_supported_steel_beam` | `input_specification` | `steel_beam_spec.txt` | **PASS** | `99ef2c2b3d01...` | SHA-256 verified (99ef2c2b3d01...). |
+| `simply_supported_steel_beam` | `input_specification` | `steel_beam_spec.txt` | **PASS** | `91a403827c8d...` | SHA-256 verified (91a403827c8d...). |
 
 ## What Passed
 
@@ -65,7 +79,9 @@
 - **[`PROVENANCE_HOST_ENVIRONMENT`]** (`provenance.environment.host`): Host execution environment recorded: Linux (x86_64), Python 3.13.5.
 - **[`PROVENANCE_SOLVER_VERSION`]** (`provenance.environment.solver`): Solver and version recorded: fea-structural-py 910b12672903.
 - **[`ARTIFACT_SHA256_VERIFIED`]** (`artifacts.simply_supported_steel_beam.results_table`): Verified artifact 'steel_beam_results.csv' SHA-256 (bf13fe95c631...).
-- **[`ARTIFACT_SHA256_VERIFIED`]** (`artifacts.simply_supported_steel_beam.input_specification`): Verified artifact 'steel_beam_spec.txt' SHA-256 (99ef2c2b3d01...).
+- **[`ARTIFACT_SHA256_VERIFIED`]** (`artifacts.simply_supported_steel_beam.input_specification`): Verified artifact 'steel_beam_spec.txt' SHA-256 (91a403827c8d...).
+- **[`SPEC_TRACEABILITY_VERIFIED`]** (`traceability`): Verified case_id, revision, load_case_id, and spec_sha256 against the verified specification.
+- **[`EXPECTED_SPEC_SHA256_VERIFIED`]** (`simply_supported_steel_beam.expected_spec_sha256`): Specification for benchmark 'simply_supported_steel_beam' matches the auditor policy expected_spec_sha256.
 - **[`POLICY_EVIDENCE_TYPE_SATISFIED`]** (`policy.evidence_type`): Evidence classification 'simulated' satisfies policy required_evidence_types (simulated).
 - **[`POLICY_PROVENANCE_SATISFIED`]** (`policy.provenance.git.commit_sha`): Required provenance field 'git.commit_sha' is present and verified.
 - **[`POLICY_PROVENANCE_SATISFIED`]** (`policy.provenance.timestamp`): Required provenance field 'timestamp' is present and verified.

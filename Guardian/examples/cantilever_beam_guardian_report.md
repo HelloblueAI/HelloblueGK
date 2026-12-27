@@ -28,6 +28,14 @@
 - **Is Physical Hardware Measurement:** `False`
 - **Assessment:** Simulated numerical result (NOT a physical hardware measurement). Must not be presented as empirical test-stand or flight-hardware data.
 
+## Verification and Validation Activities
+
+- **V&V activity:** `not declared`
+
+| Benchmark | Evidence Type | V&V Activity |
+| --- | --- | --- |
+| `fea_cantilever_beam` | `simulated` | `not declared` |
+
 ## Independent Metric Verification
 
 | Benchmark | Metric | Unit | Measured | Analytical | Reported Error | Recomputed Error | Tolerance | Independent Check |

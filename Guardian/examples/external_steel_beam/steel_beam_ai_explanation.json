@@ -3,7 +3,7 @@
   "status": "GROUNDED",
   "provider_name": "guardian-offline-deterministic",
   "explanation": {
-    "report_sha256": "51ba09b26bbea0fbea10c0c44eed6baaf24203d99955d3848b3e525c6f302209",
+    "report_sha256": "3e26624d46ee5279ea81734776563f90204dc0a13992fe844d16a5d994c263a0",
     "verdict": "VERIFIED_REQUIRES_HUMAN_REVIEW",
     "evidence_integrity": "PASSED",
     "numerical_consistency": "PASSED",
@@ -252,7 +252,7 @@
       },
       {
         "section": "evidence",
-        "text": "Artifact 'steel_beam_spec.txt' (role 'input_specification') has status pass; expected SHA-256=99ef2c2b3d0149830d9cbfabac67ade27589d27298280bc33eff97c5764b9f61; actual SHA-256=99ef2c2b3d0149830d9cbfabac67ade27589d27298280bc33eff97c5764b9f61.",
+        "text": "Artifact 'steel_beam_spec.txt' (role 'input_specification') has status pass; expected SHA-256=91a403827c8db5650285dbc07339e2489fe232dd6511c935e710f6a062cb2a21; actual SHA-256=91a403827c8db5650285dbc07339e2489fe232dd6511c935e710f6a062cb2a21.",
         "evidence_refs": [
           "artifact:1"
         ],

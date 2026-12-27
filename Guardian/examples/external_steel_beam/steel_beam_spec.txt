@@ -1,5 +1,9 @@
 Simply supported structural steel beam - civilian structural demonstration
 
+case_id: steel-beam-demo
+revision: 1
+load_case_id: midspan-point-load-20000N
+
 Material: ASTM A36 structural steel (linear elastic, small deflection)
 Span L: 4.0 m
 Midspan downward point load P: 20000 N

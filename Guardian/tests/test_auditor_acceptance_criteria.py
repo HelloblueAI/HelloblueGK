@@ -50,6 +50,7 @@ class AcceptanceTestBase(unittest.TestCase):
     ) -> dict[str, Any]:
         meta = json.loads((DEMO / "steel_beam_metadata.json").read_text(encoding="utf-8"))
         meta.pop("artifacts")
+        meta.pop("traceability", None)
         spec = self.artifacts / "spec.txt"
         if not spec.exists():
             spec.write_text("Test specification.\n", encoding="utf-8")
@@ -153,6 +154,7 @@ class AcceptanceTestBase(unittest.TestCase):
         path = self.artifacts / "results.csv"
         path.write_bytes(data)
         meta = json.loads((DEMO / "steel_beam_metadata.json").read_text(encoding="utf-8"))
+        meta.pop("traceability", None)
         meta["evidence_type"] = "simulated"
         meta["ci"] = {"run_url": "https://example.com/runs/1"}
         meta["artifacts"] = [{

@@ -66,6 +66,9 @@ class BenchmarkVerification:
     violations_reported: list[str]
     metrics: list[MetricVerification]
     consistency_notes: list[str] = field(default_factory=list)
+    evidence_type: str = "unknown"
+    vv_activity: str | None = None
+    physical_provenance: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -89,6 +92,7 @@ class ArtifactAuditEntry:
     expected_sha256: str | None = None
     actual_sha256: str | None = None
     message: str = ""
+    benchmarks: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -181,6 +185,8 @@ class GuardianReport:
     policy_version: str | None = None
     policy_sha256: str | None = None
     acceptance_criteria_source: str = "exporter"
+    vv_activity: str | None = None
+    traceability: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the report to a plain JSON-compatible dictionary."""

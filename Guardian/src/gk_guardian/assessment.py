@@ -15,6 +15,7 @@ from .models import (
     ProvenanceCheck,
 )
 from .policy import EvidencePolicy
+from .vv_traceability import has_vv_requirements
 
 _OPTIONAL_PROVENANCE_CODES = {
     "MISSING_COMMIT_SHA": "git.commit_sha",
@@ -23,6 +24,17 @@ _OPTIONAL_PROVENANCE_CODES = {
     "MISSING_HOST_ENVIRONMENT": "environment.host",
     "MISSING_SOLVER_VERSION": "environment.solver",
 }
+
+_ENGINEERING_FAILURE_CODES = frozenset(
+    {
+        "SOLVER_NONCONVERGENCE",
+        "INVALID_CONVERGENCE_METADATA",
+        "INVALID_MEASUREMENT_UNCERTAINTY",
+        "INVALID_MATERIAL_PROPERTY",
+        "INVALID_MESH_METADATA",
+        "MESH_STUDY_FAILED",
+    }
+)
 
 _ARTIFACT_STRUCTURE = frozenset(
     {"MALFORMED_ARTIFACTS_CONTAINER", "MALFORMED_ARTIFACT_ENTRY"}
@@ -168,6 +180,8 @@ def has_concrete_requirements(policy: EvidencePolicy) -> bool:
             policy.required_artifact_roles,
             policy.required_artifact_paths,
             policy.require_full_artifacts_scan is True,
+            has_vv_requirements(policy),
+            policy.expected_spec_sha256 is not None,
         )
     )
 
@@ -246,7 +260,13 @@ def assess(
     benchmark_structure = [f for f in structural if f.code not in _ARTIFACT_STRUCTURE]
 
     integrity_findings = [
-        f for f in integrity if f.code != "DIRECTORY_COMPLETENESS_RELAXED"
+        f for f in integrity
+        if f.code not in (
+            "DIRECTORY_COMPLETENESS_RELAXED",
+            "MISSING_SPEC_TRACEABILITY",
+            "PARTIAL_SPEC_TRACEABILITY",
+            "MISSING_EXPECTED_SPECIFICATION",
+        )
     ] + artifact_structure
 
     completeness_gaps: list[Finding] = []
@@ -262,6 +282,9 @@ def assess(
     )
     completeness_gaps.extend(_problems(policy_findings))
     completeness_gaps.extend(_problems(extra_completeness))
+    completeness_gaps.extend(
+        f for f in extra_completeness if f.code == "MESH_CONVERGENCE_REVIEW_REQUIRED"
+    )
 
     return AssessmentSummary(
         evidence_integrity=_integrity(artifacts, integrity_findings),
@@ -270,7 +293,9 @@ def assess(
             [
                 f for f in numerical
                 if f.code != "MISSING_AUDITOR_ACCEPTANCE_CRITERIA"
-            ] + benchmark_structure,
+            ] + benchmark_structure + [
+                f for f in extra_completeness if f.code in _ENGINEERING_FAILURE_CODES
+            ],
         ),
         evidence_completeness=_completeness(policy, completeness_gaps),
     )
