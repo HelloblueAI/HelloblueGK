@@ -7,7 +7,7 @@
 - **Source Path:** `Guardian/examples/external_steel_beam/steel_beam_results.csv`
 - **Original Claimed `ok`:** `None`
 - **Independent Numerical Verification:** `PASS`
-- **Findings Summary:** 21 passed, 0 failed, 0 missing, 3 human review item(s)
+- **Findings Summary:** 24 passed, 0 failed, 0 missing, 3 human review item(s)
 
 ## Assessment Summary
 
@@ -69,6 +69,9 @@
 - **[`POLICY_PROVENANCE_SATISFIED`]** (`policy.provenance.environment.host`): Required provenance field 'environment.host' is present and verified.
 - **[`POLICY_PROVENANCE_SATISFIED`]** (`policy.provenance.environment.solver`): Required provenance field 'environment.solver' is present and verified.
 - **[`POLICY_BENCHMARK_PRESENT`]** (`policy.benchmark.simply_supported_steel_beam`): Required benchmark 'simply_supported_steel_beam' is present in the report.
+- **[`POLICY_METRIC_PRESENT`]** (`policy.metric.simply_supported_steel_beam.midspan_deflection_mm`): Required metric 'midspan_deflection_mm' is present in benchmark 'simply_supported_steel_beam'.
+- **[`POLICY_METRIC_PRESENT`]** (`policy.metric.simply_supported_steel_beam.max_bending_stress_mpa`): Required metric 'max_bending_stress_mpa' is present in benchmark 'simply_supported_steel_beam'.
+- **[`POLICY_METRIC_PRESENT`]** (`policy.metric.simply_supported_steel_beam.support_reaction_kn`): Required metric 'support_reaction_kn' is present in benchmark 'simply_supported_steel_beam'.
 - **[`POLICY_ARTIFACT_ROLE_VERIFIED`]** (`policy.artifact_role.results_table`): Required artifact role 'results_table' is present and SHA-256 verified.
 - **[`POLICY_ARTIFACT_ROLE_VERIFIED`]** (`policy.artifact_role.input_specification`): Required artifact role 'input_specification' is present and SHA-256 verified.
 - **[`POLICY_ARTIFACT_PATH_VERIFIED`]** (`policy.artifact_path.steel_beam_results.csv`): Required artifact path 'steel_beam_results.csv' is present and SHA-256 verified.

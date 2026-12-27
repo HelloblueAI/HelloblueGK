@@ -63,7 +63,7 @@ PYTHONPATH=Guardian/src python3 -m gk_guardian verify <report.json|report.csv> \
 - **Malformed entries are reported:** Non-object or empty entries inside a `benchmarks` object or list, a `benchmarks` value that is neither an object nor a list, and malformed `artifacts` containers or entries produce `FAILED` findings (`MALFORMED_BENCHMARK_ENTRY`, `MALFORMED_BENCHMARKS_CONTAINER`, `MALFORMED_ARTIFACT_ENTRY`, `MALFORMED_ARTIFACTS_CONTAINER`) instead of being silently skipped.
 - **Referenced source files are always cross-checked:** When an artifact manifest is present, every source referenced by each benchmark (`details.inp_path`, `dat_path`, `foam_file`, `case_dir`, `mesh_path`, `result_path`, `source_artifacts`) must map to a manifest entry for the same file. Matching uses normalized paths or identical resolved files, never basename similarity. A referenced source that is unaccounted for, ephemeral, missing, or unverified yields `INCOMPLETE_EVIDENCE`; a tampered or traversal reference yields `FAILED`. Other valid artifacts cannot hide it.
 - **Outputs never overwrite inputs or evidence:** `--json-out` and `--md-out` are refused (exit code `1`, nothing written) when they resolve to the input report (including through symlinks or relative paths), to the `--policy` file, to a referenced source/evidence file, to any path inside `--artifacts-dir`, or to the same path as each other. Both outputs are checked before either is written.
-- **Explicit, configurable required-evidence policy (`--policy`):** Provider-neutral JSON policies can declare `required_evidence_types`, `required_provenance_fields`, `required_benchmarks`, `required_artifact_roles`, `required_artifact_paths`, and `require_complete_directory_coverage`. When required evidence and its reference are both omitted from a report, Guardian detects the omission (`MISSING_REQUIRED_*`). Unrecognized policy keys, custom `requirements` entries, unknown provenance fields, or unknown evidence types are never silently ignored or marked passed (`UNVERIFIED_POLICY_REQUIREMENT`, blocking `VERIFIED_REQUIRES_HUMAN_REVIEW`). When no policy is supplied, Guardian emits a `NO_REQUIRED_EVIDENCE_POLICY` human-review notice.
+- **Explicit, configurable required-evidence policy (`--policy`):** Provider-neutral JSON policies can declare `required_evidence_types`, `required_provenance_fields`, `required_benchmarks`, `required_metrics`, `required_artifact_roles`, `required_artifact_paths`, and `require_complete_directory_coverage`. When required evidence and its reference are both omitted from a report, Guardian detects the omission (`MISSING_REQUIRED_*`). Unrecognized policy keys, custom `requirements` entries, unknown provenance fields, or unknown evidence types are never silently ignored or marked passed (`UNVERIFIED_POLICY_REQUIREMENT`, blocking `VERIFIED_REQUIRES_HUMAN_REVIEW`). When no policy is supplied, Guardian emits a `NO_REQUIRED_EVIDENCE_POLICY` human-review notice.
 - **Strict whole-directory completeness:** A single verified file inside a referenced directory never establishes that the entire directory is complete. When `--artifacts-dir` is supplied, Guardian walks the referenced directory and requires it to be non-empty, free of escaping symlinks, and 100% covered by SHA-256 verified manifest entries (`INCOMPLETE_DIRECTORY_COVERAGE`, `EMPTY_SOURCE_DIRECTORY`). Without `--artifacts-dir`, directory completeness remains unverified (`UNVERIFIED_DIRECTORY_CONTENTS`).
 
 ## External CSV and JSON Interoperability (Phase 2)
@@ -73,6 +73,16 @@ CSV reports can include a companion metadata/manifest file through `--metadata`.
 Every report separately assesses **evidence integrity**, **numerical consistency**,
 and **evidence completeness**. Without a non-empty required-evidence policy,
 completeness is `UNVERIFIED`.
+
+An optional `required_metrics` policy field maps each benchmark name to a
+non-empty list of metric names, for example
+`{"required_metrics": {"case_1": ["displacement_mm", "stress_mpa"]}}`.
+Every declared benchmark must contain a non-null measured value for each listed
+metric. Otherwise, Guardian reports `MISSING_REQUIRED_METRIC` or
+`MISSING_REQUIRED_BENCHMARK`, marks completeness `INCOMPLETE`, and returns
+`INCOMPLETE_EVIDENCE` unless another check fails, even if the artifact hashes
+match. Malformed declarations are invalid policies. Existing policies may omit
+this field. The steel-beam example policy declares all three expected metrics.
 
 See [`Guardian/docs/EXTERNAL_INTEROP.md`](docs/EXTERNAL_INTEROP.md) for the format
 specification and instructions for using Guardian with exports from existing

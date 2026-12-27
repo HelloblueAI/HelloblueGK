@@ -163,6 +163,7 @@ def has_concrete_requirements(policy: EvidencePolicy) -> bool:
             policy.required_evidence_types,
             policy.required_provenance_fields,
             policy.required_benchmarks,
+            policy.required_metrics,
             policy.required_artifact_roles,
             policy.required_artifact_paths,
         )

@@ -1,7 +1,7 @@
 """Explicit, configurable, provider-neutral required-evidence policy for GK Guardian.
 
 A policy declares what evidence a verification target is expected to include
-(evidence types, provenance fields, benchmarks, artifact roles, artifact paths,
+(evidence types, provenance fields, benchmarks, metrics per benchmark, artifact roles, artifact paths,
 and directory-coverage requirements). Guardian core never hardcodes solver- or
 provider-specific requirements; callers supply a policy JSON file or object.
 
@@ -14,7 +14,7 @@ VERIFIED_REQUIRES_HUMAN_REVIEW verdict.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import json
 from pathlib import Path
 from typing import Any
@@ -28,6 +28,7 @@ from .models import (
     ArtifactAuditEntry,
     EvidenceClassification,
     Finding,
+    NormalizedBenchmark,
     NormalizedEvidenceInput,
     ProvenanceCheck,
 )
@@ -40,6 +41,7 @@ KNOWN_POLICY_KEYS = frozenset(
         "required_evidence_types",
         "required_provenance_fields",
         "required_benchmarks",
+        "required_metrics",
         "required_artifact_roles",
         "required_artifact_paths",
         "require_complete_directory_coverage",
@@ -104,6 +106,7 @@ class EvidencePolicy:
     parse_errors: tuple[str, ...] = field(default_factory=tuple)
     source_path: str | None = None
     optional_provenance_fields: tuple[str, ...] = ()
+    required_metrics: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 def _normalize_policy_rel_path(raw: str) -> str | None:
@@ -233,6 +236,61 @@ def _parse_required_roles(
     return out
 
 
+def _parse_metric_names(
+    bench: str,
+    raw: Any,
+    errors: list[str],
+) -> tuple[str, ...]:
+    label = f"required_metrics.{bench}"
+    if not isinstance(raw, list) or not raw:
+        errors.append(
+            f"Policy field '{label}' must be a non-empty list of metric name strings."
+        )
+        return ()
+    metrics: list[str] = []
+    for idx, item in enumerate(raw):
+        if isinstance(item, str) and item.strip():
+            name = item.strip()
+            if name not in metrics:
+                metrics.append(name)
+        else:
+            errors.append(
+                f"Policy field '{label}[{idx}]' must be a non-empty string, got {item!r}."
+            )
+    return tuple(metrics)
+
+
+def _parse_required_metrics(
+    data: Mapping[str, Any],
+    errors: list[str],
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Parse optional benchmark-to-metric requirements without ignoring malformed entries."""
+    if "required_metrics" not in data:
+        return ()
+    raw = data["required_metrics"]
+    if not isinstance(raw, Mapping):
+        errors.append(
+            "Policy field 'required_metrics' must be a mapping from benchmark names "
+            f"to lists of metric names, got {type(raw).__name__}."
+        )
+        return ()
+    out: dict[str, tuple[str, ...]] = {}
+    for bench_key, metrics_val in raw.items():
+        if not isinstance(bench_key, str) or not bench_key.strip():
+            errors.append(
+                "Policy field 'required_metrics' mapping keys must be non-empty strings."
+            )
+            continue
+        bench = bench_key.strip()
+        if bench in out:
+            errors.append(
+                f"Policy field 'required_metrics' repeats benchmark '{bench}'."
+            )
+            continue
+        out[bench] = _parse_metric_names(bench, metrics_val, errors)
+    return tuple(out.items())
+
+
 def _parse_custom_requirements(
     raw: Any,
     errors: list[str],
@@ -348,6 +406,7 @@ def parse_evidence_policy(
             )
 
     required_benchmarks = _parse_string_list(data, "required_benchmarks", errors)
+    required_metrics = _parse_required_metrics(data, errors)
     required_roles = _parse_required_roles(data.get("required_artifact_roles"), errors, unknown)
 
     raw_paths = _parse_string_list(data, "required_artifact_paths", errors)
@@ -390,6 +449,7 @@ def parse_evidence_policy(
         parse_errors=tuple(errors),
         source_path=source_path,
         optional_provenance_fields=tuple(optional_provenance),
+        required_metrics=required_metrics,
     )
 
 
@@ -432,14 +492,39 @@ def load_evidence_policy(policy_path: str | Path) -> EvidencePolicy:
             parse_errors=(f"Policy file not found: {source_str}",),
             source_path=source_str,
         )
+    duplicates: dict[int, tuple[dict[str, Any], list[str]]] = {}
+
+    def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            seen: set[str] = set()
+            repeated: list[str] = []
+            for key, _ in pairs:
+                if key in seen and key not in repeated:
+                    repeated.append(key)
+                seen.add(key)
+            duplicates[id(result)] = (result, repeated)
+        return result
+
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_object)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         return EvidencePolicy(
             parse_errors=(f"Failed to parse policy JSON '{source_str}': {exc}",),
             source_path=source_str,
         )
-    return parse_evidence_policy(payload, source_path=source_str)
+    policy = parse_evidence_policy(payload, source_path=source_str)
+    errors: list[str] = []
+    if isinstance(payload, dict):
+        if "required_metrics" in duplicates.get(id(payload), ({}, []))[1]:
+            errors.append("Policy field 'required_metrics' is declared more than once.")
+        metrics = payload.get("required_metrics")
+        if isinstance(metrics, dict):
+            for key in duplicates.get(id(metrics), ({}, []))[1]:
+                errors.append(f"Policy field 'required_metrics' repeats benchmark '{key}'.")
+    if errors:
+        return replace(policy, parse_errors=policy.parse_errors + tuple(errors))
+    return policy
 
 
 def _evaluate_policy_evidence_types(
@@ -564,6 +649,67 @@ def _evaluate_policy_benchmarks(
                     ),
                 )
             )
+
+
+def _matches_policy_benchmark(bench: NormalizedBenchmark, name: str) -> bool:
+    if bench.name == name:
+        return True
+    raw_bench = bench.raw.get("benchmark")
+    return isinstance(raw_bench, str) and bool(raw_bench.strip()) and raw_bench.strip() == name
+
+
+def _has_measured_metric(bench: NormalizedBenchmark, metric: str) -> bool:
+    return metric in bench.measured and bench.measured[metric] is not None
+
+
+def _evaluate_policy_metrics(
+    policy: EvidencePolicy,
+    data: NormalizedEvidenceInput,
+    findings: list[Finding],
+) -> None:
+    for req_bench, metrics in policy.required_metrics:
+        matches = [
+            bench for bench in data.benchmarks
+            if _matches_policy_benchmark(bench, req_bench)
+        ]
+        if not matches:
+            if req_bench not in policy.required_benchmarks:
+                findings.append(
+                    Finding(
+                        code="MISSING_REQUIRED_BENCHMARK",
+                        category="missing",
+                        subject=f"policy.benchmark.{req_bench}",
+                        message=(
+                            f"Required benchmark '{req_bench}' is completely omitted from the report."
+                        ),
+                    )
+                )
+            continue
+        for metric in metrics:
+            subject = f"policy.metric.{req_bench}.{metric}"
+            if all(_has_measured_metric(bench, metric) for bench in matches):
+                findings.append(
+                    Finding(
+                        code="POLICY_METRIC_PRESENT",
+                        category="passed",
+                        subject=subject,
+                        message=(
+                            f"Required metric '{metric}' is present in benchmark '{req_bench}'."
+                        ),
+                    )
+                )
+            else:
+                findings.append(
+                    Finding(
+                        code="MISSING_REQUIRED_METRIC",
+                        category="missing",
+                        subject=subject,
+                        message=(
+                            f"Required metric '{metric}' has no measured value in benchmark "
+                            f"'{req_bench}'."
+                        ),
+                    )
+                )
 
 
 def _evaluate_policy_artifact_roles(
@@ -718,6 +864,7 @@ def evaluate_evidence_policy(
     _evaluate_policy_evidence_types(policy, evidence_cls, findings)
     _evaluate_policy_provenance(policy, provenance, findings)
     _evaluate_policy_benchmarks(policy, data, findings)
+    _evaluate_policy_metrics(policy, data, findings)
     _evaluate_policy_artifact_roles(policy, artifacts, findings)
     _evaluate_policy_artifact_paths(policy, artifacts, findings)
     return findings
