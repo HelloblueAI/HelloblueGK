@@ -53,7 +53,6 @@ class ExplanationProvider(Protocol):
         evidence_catalog: tuple[EvidenceAnchor, ...],
     ) -> GroundedExplanation:
         """Generate a candidate explanation; Guardian validates it before use."""
-        ...
 
 
 def _anchor_claim(section: str, anchor: EvidenceAnchor) -> ExplanationClaim:

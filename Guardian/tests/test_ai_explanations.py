@@ -14,8 +14,8 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+import unittest.mock as mock
 from typing import Any, Callable
-from unittest import mock
 
 from gk_guardian import (
     VERDICT_FAILED,
@@ -177,8 +177,8 @@ class TestOfflineExplanations(ExplanationTestCase):
         self.assertIn(SIMULATED_CAVEAT, text)
         self.assertIn(HUMAN_REVIEW_CAVEAT, text)
         sections = {c.section for c in explanation.claims}
-        self.assertTrue(
-            {"executive_summary", "assessment", "evidence", "caveats", "human_review"} <= sections
+        self.assertLessEqual(
+            {"executive_summary", "assessment", "evidence", "caveats", "human_review"}, sections
         )
 
     def test_catalog_contains_every_recorded_item(self) -> None:
@@ -221,7 +221,7 @@ class TestOfflineExplanations(ExplanationTestCase):
                 ids = {a.anchor_id for a in extract_evidence_catalog(report)}
                 for claim in self.grounded(report).claims:
                     self.assertTrue(claim.evidence_refs)
-                    self.assertTrue(set(claim.evidence_refs) <= ids)
+                    self.assertLessEqual(set(claim.evidence_refs), ids)
 
     def test_corrupted_artifact_is_explained_as_failure(self) -> None:
         self.spec.write_text("corrupted specification\n", encoding="utf-8")
