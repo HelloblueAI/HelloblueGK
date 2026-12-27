@@ -28,6 +28,7 @@ from .models import (
 from .auditor_specs import verify_expected_specs
 from .evidence_consistency import dedupe
 from .spec_traceability import enforce_artifact_requirements, verify_traceability
+from .uncertainty import check_uncertainty_details
 from .vv_traceability import effective_activity, verify_vv
 
 
@@ -106,7 +107,8 @@ def check_engineering_metadata(
 ) -> list[Finding]:
     findings = verify_vv(payload, data, policy)
     findings.extend(physical_provenance_findings(payload, data))
-    return findings
+    findings.extend(check_uncertainty_details(payload, data, policy))
+    return dedupe(findings)
 
 
 def check_artifact_traceability(

@@ -231,7 +231,17 @@ See [explanation documentation](docs/AI_EXPLANATIONS.md#recorded-data-safety-cov
 PYTHONPATH=Guardian/src python3 -m unittest discover -s Guardian/tests -v
 ```
 
+## Typed Engineering Comparisons
+
+Auditor policies can select `equality`, `upper_bound`, `lower_bound`,
+`margin_of_safety`, or `direct_error` for each metric in JSON and CSV reports.
+A tolerance of zero requires an exact match. CSV reports can also record physical
+measurement uncertainty in rows or in sidecar metadata. See
+[Typed engineering comparisons](docs/EXTERNAL_INTEROP.md#typed-engineering-comparisons).
+
 ## Documented Limitations
+
+- **Mesh-convergence policy:** Explicitly recorded mesh failures fail verification (`MESH_STUDY_FAILED`). Numerical refinement patterns alone trigger human review (`MESH_CONVERGENCE_REVIEW_REQUIRED`, incomplete evidence), because auditor policies do not yet define a mesh-convergence acceptance rule that establishes numerical failure. This remains for future review with qualified engineering reviewers.
 
 - **Read-only audit only:** Guardian does not re-run CalculiX, OpenFOAM, or any external solver, and does not validate physics modeling assumptions, boundary conditions, material models, or mesh convergence.
 - **Offline-only provenance checks:** Guardian validates the format and completeness of commit SHAs, CI URLs, and timestamps locally, but does not call GitHub or CI APIs to verify remote existence.

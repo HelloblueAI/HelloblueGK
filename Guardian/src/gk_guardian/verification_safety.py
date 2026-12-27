@@ -36,6 +36,9 @@ def check_evidence_limits(data: NormalizedEvidenceInput) -> None:
             values = getattr(bench, name)
             if isinstance(values, Mapping):
                 keys.update(values)
+        errors = bench.raw.get("error")
+        if isinstance(errors, Mapping):
+            keys.update(errors)
         count += len(keys)
         if count > MAX_METRICS:
             raise InputSafetyError(

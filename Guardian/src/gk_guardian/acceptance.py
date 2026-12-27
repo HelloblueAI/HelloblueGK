@@ -10,6 +10,7 @@ import math
 from typing import Any
 
 from .models import Finding, NormalizedBenchmark
+from .numeric_precision import format_pair
 from .units import (
     canonical_unit,
     infer_unit_from_key,
@@ -23,7 +24,7 @@ EXPORTER_RELATIVE_TOLERANCE_CEILING = 1.0
 UNVERSIONED_POLICY = "unversioned"
 
 _CRITERION_FIELDS = frozenset(
-    {"max_relative_error", "max_absolute_error", "expected_unit", "allow_sign_flip"}
+    {"max_relative_error", "max_absolute_error", "expected_unit", "allow_sign_flip", "comparison_mode"}
 )
 _SEPARATE_UNIT_FIELDS = (
     "measured_units",
@@ -39,6 +40,8 @@ _REPORT_CRITERIA_FIELDS = (
     "max_absolute_error",
     "absolute_tolerance",
     "tolerance_pct",
+    "min_margin_of_safety",
+    "max_error",
 )
 
 
@@ -52,6 +55,13 @@ class AcceptanceCriterion:
     max_relative_error: float | None = None
     max_absolute_error: float | None = None
     allow_sign_flip: bool = False
+    comparison_mode: str = "equality"
+    upper_bound: float | None = None
+    lower_bound: float | None = None
+    allowable: float | None = None
+    safety_factor: float | None = None
+    min_margin_of_safety: float | None = None
+    max_error: float | None = None
 
 
 def finite_number(value: Any) -> bool:
@@ -101,9 +111,9 @@ def _parse_limit(
     if key not in raw:
         return None
     value = raw[key]
-    if not finite_number(value) or float(value) <= 0.0:
+    if not finite_number(value) or float(value) < 0.0:
         errors.append(
-            f"Policy field '{label}.{key}' must be a finite positive number, got {value!r}."
+            f"Policy field '{label}.{key}' must be a finite non-negative number, got {value!r}."
         )
         return None
     return float(value)
@@ -119,6 +129,10 @@ def _parse_criterion(
     if not isinstance(raw, Mapping) or not raw:
         errors.append(f"Policy field '{label}' must be a non-empty object.")
         return None
+    if "comparison_mode" in raw and raw["comparison_mode"] != "equality":
+        from .comparison_policy import parse_typed_criterion
+
+        return parse_typed_criterion(benchmark, metric, raw, errors)
     before = len(errors)
     unknown = sorted(str(k) for k in raw if k not in _CRITERION_FIELDS)
     if unknown:
@@ -417,11 +431,11 @@ def select_tolerance(
             )
     else:
         raw = benchmark.tolerance.get(key)
-        if not finite_number(raw) or float(raw) <= 0.0:
+        if not finite_number(raw) or float(raw) < 0.0:
             findings.append(
                 finding(
                     "CORRUPTED_TOLERANCE", "failed", subject,
-                    f"Tolerance for '{key}' must be a finite positive number, got {raw!r}.",
+                    f"Tolerance for '{key}' must be a finite non-negative number, got {raw!r}.",
                 )
             )
         else:
@@ -483,6 +497,13 @@ def compare_values(
     difference = abs(measured - analytical)
     absolute_ok = absolute_limit is not None and difference <= absolute_limit
 
+    exact = exact_match_result(
+        subject=subject, key=key, measured=measured, analytical=analytical,
+        relative_error=relative_error, tolerance=tolerance, absolute_limit=absolute_limit,
+    )
+    if exact is not None:
+        return exact
+
     if is_offset_temperature(unit) or is_offset_temperature(infer_unit_from_key(key)):
         if absolute_limit is None:
             return False, [
@@ -537,6 +558,42 @@ def compare_values(
     ]
 
 
+def exact_match_result(
+    *,
+    subject: str,
+    key: str,
+    measured: float,
+    analytical: float,
+    relative_error: float | None,
+    tolerance: float | None,
+    absolute_limit: float | None,
+) -> tuple[bool, list[Finding]] | None:
+    """Enforce exact equality when every applicable tolerance is zero."""
+    limits = [value for value in (tolerance, absolute_limit) if value is not None]
+    if not limits or any(value != 0.0 for value in limits):
+        return None
+    if measured == analytical:
+        return True, []
+    difference = abs(measured - analytical)
+    left, right = format_pair(measured, analytical)
+    return False, [Finding(
+        code="TOLERANCE_EXCEEDED",
+        category="failed",
+        subject=subject,
+        message=(
+            f"Metric '{key}' failed exact-match check: measured {left} != analytical {right}; "
+            "a tolerance of 0 requires exact equality."
+        ),
+        details={
+            "measured": measured,
+            "analytical": analytical,
+            **({"absolute_error": difference} if math.isfinite(difference) else {}),
+            **({"tolerance": tolerance} if tolerance is not None else {}),
+            **({"max_absolute_error": absolute_limit} if absolute_limit is not None else {}),
+        },
+    )]
+
+
 def _exceeded(
     subject: str,
     key: str,
@@ -551,20 +608,24 @@ def _exceeded(
     if tolerance is not None:
         details["tolerance"] = tolerance
     if absolute_limit is None and relative_error is not None and tolerance is not None:
+        error_text, tolerance_text = format_pair(relative_error, tolerance, percent=True)
         message = (
             f"Metric '{key}' failed tolerance check: recomputed error "
-            f"{relative_error * 100.0:.4f}% > tolerance {tolerance * 100.0:.4f}%."
+            f"{error_text} > tolerance {tolerance_text}."
         )
     else:
         limits: list[str] = []
         if tolerance is not None:
-            limits.append(f"relative tolerance {tolerance * 100.0:.4f}%")
+            relative_text, tolerance_text = format_pair(relative_error, tolerance, percent=True)
+            limits.append(f"relative tolerance {tolerance_text}")
+        difference_text = f"{difference:g}"
         if absolute_limit is not None:
-            limits.append(f"absolute tolerance {absolute_limit:g}")
+            difference_text, absolute_text = format_pair(difference, absolute_limit)
+            limits.append(f"absolute tolerance {absolute_text}")
             details["absolute_error"] = difference
             details["max_absolute_error"] = absolute_limit
         message = (
-            f"Metric '{key}' failed tolerance check: absolute error {difference:g} "
+            f"Metric '{key}' failed tolerance check: absolute error {difference_text} "
             f"is outside the auditor's {' and '.join(limits)}."
         )
     return Finding(
@@ -585,6 +646,9 @@ def benchmark_structure_findings(benchmark: NormalizedBenchmark) -> list[Finding
         | set(benchmark.relative_error)
         | set(benchmark.tolerance)
     )
+    direct = benchmark.raw.get("error")
+    if isinstance(direct, Mapping):
+        known |= set(direct)
     containers: list[tuple[str, Mapping[str, Any]]] = [("", benchmark.raw)]
     if isinstance(benchmark.raw.get("details"), Mapping):
         containers.append(("details.", benchmark.raw["details"]))

@@ -803,7 +803,10 @@ def _matches_policy_benchmark(bench: NormalizedBenchmark, name: str) -> bool:
 
 
 def _has_measured_metric(bench: NormalizedBenchmark, metric: str) -> bool:
-    return metric in bench.measured and bench.measured[metric] is not None
+    if metric in bench.measured and bench.measured[metric] is not None:
+        return True
+    errors = bench.raw.get("error")
+    return isinstance(errors, Mapping) and metric in errors and errors[metric] is not None
 
 
 def _evaluate_policy_metrics(

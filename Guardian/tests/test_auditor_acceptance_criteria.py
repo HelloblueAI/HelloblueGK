@@ -215,7 +215,7 @@ class TestAuditorTolerances(AcceptanceTestBase):
                 self.assert_rejected(csv_report, "TOLERANCE_CEILING_EXCEEDED")
 
     def test_invalid_exporter_tolerances_never_verify(self) -> None:
-        for tolerance in (-0.1, 0, float("nan"), float("inf"), True, "0.05", None):
+        for tolerance in (-0.1, float("nan"), float("inf"), True, "0.05", None):
             with self.subTest(tolerance=tolerance):
                 for policy in (None, self.legacy_policy(), self.policy()):
                     report = self.verify(self.payload(tolerance=tolerance), policy)
@@ -300,7 +300,7 @@ class TestAuditorTolerances(AcceptanceTestBase):
             {BENCH: {"deflection_mm": {"max_relative_error": 0.1, "expected_unit": "m"}}},
         ]
         for field in ("max_relative_error", "max_absolute_error"):
-            for value in (-1, 0, float("nan"), float("inf"), float("-inf"), True, "0.1", None, 10**400):
+            for value in (-1, float("nan"), float("inf"), float("-inf"), True, "0.1", None, 10**400):
                 invalid.append({BENCH: {"response": {field: value, "expected_unit": "mm"}}})
         for criteria in invalid:
             with self.subTest(criteria=repr(criteria)[:120]):

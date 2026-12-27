@@ -16,6 +16,7 @@ from .evidence_consistency import (
     valid_calibration_date,
 )
 from .mesh_studies import check_mesh_studies
+from .uncertainty import OBJECT_FIELDS, object_qualifiers_valid
 from .models import (
     EVIDENCE_PHYSICAL,
     EVIDENCE_SIMULATED,
@@ -506,8 +507,9 @@ def _uncertainty_valid(value: Any) -> bool:
         if "value" in value:
             return (
                 _nonnegative(value["value"])
-                and set(value) <= {"value", "unit"}
+                and set(value) <= OBJECT_FIELDS
                 and ("unit" not in value or nonempty(value["unit"]))
+                and object_qualifiers_valid(value)
             )
         return bool(value) and all(
             _nonnegative(v) or (isinstance(v, Mapping) and "value" in v and _uncertainty_valid(v))
@@ -541,6 +543,35 @@ def _instrument_recorded(records: list[Mapping[str, Any]]) -> bool:
     )
 
 
+def _inherit_physical_fields(
+    payload: Mapping[str, Any],
+    bench: NormalizedBenchmark,
+    local: list[Mapping[str, Any]],
+) -> list[Mapping[str, Any]]:
+    """Fill physical metadata groups absent locally from report-level declarations."""
+    groups = (
+        ("instrument_id", "sensor_id", "instrument", "sensor"),
+        ("calibration_id",),
+        ("calibration_date",),
+        _UNCERTAINTY_KEYS,
+    )
+    inherited: dict[str, Any] = {}
+    report_records = [
+        r for r in physical_records(payload, bench)
+        if all(r is not local_record for local_record in local)
+    ]
+    for group in groups:
+        if any(key in record for record in local for key in group):
+            continue
+        for record in report_records:
+            found = [key for key in group if key in record]
+            if found:
+                for key in found:
+                    inherited[key] = record[key]
+                break
+    return [*local, inherited] if inherited else local
+
+
 def _require_uncertainty(
     payload: Mapping[str, Any], bench: NormalizedBenchmark
 ) -> list[Finding]:
@@ -551,6 +582,7 @@ def _require_uncertainty(
     ) + _UNCERTAINTY_KEYS
     if any(any(k in r for k in local_keys) for r in local):
         records = _unique_records(_nested(local, ("instrument", "calibration")))
+        records = _inherit_physical_fields(payload, bench, records)
     else:
         records = _unique_records(physical_records(payload, bench))
     missing: list[str] = []

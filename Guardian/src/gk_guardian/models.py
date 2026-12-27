@@ -51,6 +51,8 @@ class MetricVerification:
     acceptance_source: str = "exporter"  # "auditor" | "exporter" | "missing" | "invalid_policy"
     absolute_tolerance: float | None = None
     absolute_error: float | None = None
+    comparison_mode: str = "equality"
+    comparison: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -190,4 +192,11 @@ class GuardianReport:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the report to a plain JSON-compatible dictionary."""
-        return asdict(self)
+        data = asdict(self)
+        # Preserve the serialized shape of existing equality comparisons.
+        for benchmark in data.get("benchmarks", []):
+            for metric in benchmark.get("metrics", []):
+                if metric.get("comparison_mode") == "equality" and not metric.get("comparison"):
+                    metric.pop("comparison_mode", None)
+                    metric.pop("comparison", None)
+        return data

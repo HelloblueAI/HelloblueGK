@@ -27,6 +27,8 @@ from .acceptance import (
     resolve_units,
     select_tolerance,
 )
+from . import typed_comparisons
+from .numeric_precision import errors_disagree, format_pair
 from .models import (
     EVIDENCE_HYBRID,
     EVIDENCE_PHYSICAL,
@@ -228,14 +230,16 @@ def _verify_direct_error_metric(
         findings.extend(tolerance_findings)
         issues.extend(f.message for f in tolerance_findings)
 
+    consistency_limit = _direct_limit(tol_val, criterion)
     if measured_err is not None and reported_err is not None:
         diff = abs(reported_err - measured_err)
-        allowed = _REL_ERROR_EPSILON * max(1.0, abs(measured_err))
-        if diff > allowed:
+        if errors_disagree(reported_err, measured_err, tolerance=consistency_limit):
             metric_passed = False
+            short_reported, short_measured = format_pair(reported_err, measured_err)
+            long_reported, long_measured = format_pair(reported_err, measured_err, digits=8)
             issues.append(
-                f"Reported relative_error ({reported_err:.6g}) disagrees with measured "
-                f"'{error_key}' ({measured_err:.6g})."
+                f"Reported relative_error ({short_reported}) disagrees with measured "
+                f"'{error_key}' ({short_measured})."
             )
             findings.append(
                 Finding(
@@ -243,8 +247,8 @@ def _verify_direct_error_metric(
                     category="failed",
                     subject=subject,
                     message=(
-                        f"Reported relative_error ({reported_err:.8g}) for '{stem}' contradicts "
-                        f"measured '{error_key}' ({measured_err:.8g})."
+                        f"Reported relative_error ({long_reported}) for '{stem}' contradicts "
+                        f"measured '{error_key}' ({long_measured})."
                     ),
                     details={
                         "reported": reported_err,
@@ -259,8 +263,9 @@ def _verify_direct_error_metric(
         for label, value in ((f"measured '{error_key}'", measured_err), ("reported relative_error", reported_err)):
             if value is not None and value > direct_limit:
                 metric_passed = False
+                value_text, limit_text = format_pair(value, direct_limit, percent=True)
                 issues.append(
-                    f"{label} ({value * 100.0:.4f}%) exceeds tolerance ({direct_limit * 100.0:.4f}%)."
+                    f"{label} ({value_text}) exceeds tolerance ({limit_text})."
                 )
                 findings.append(
                     Finding(
@@ -269,13 +274,15 @@ def _verify_direct_error_metric(
                         subject=subject,
                         message=(
                             f"Metric '{stem}' failed tolerance check: {label} "
-                            f"{value * 100.0:.4f}% > tolerance {direct_limit * 100.0:.4f}%."
+                            f"{value_text} > tolerance {limit_text}."
                         ),
                         details={"error": value, "tolerance": direct_limit},
                     )
                 )
 
     if metric_passed and measured_err is not None and reported_err is not None and direct_limit is not None:
+        measured_text, reported_text = format_pair(measured_err, reported_err)
+        percent_text, limit_text = format_pair(reported_err, direct_limit, percent=True)
         findings.append(
             Finding(
                 code="DIRECT_ERROR_METRIC_VERIFIED",
@@ -283,9 +290,9 @@ def _verify_direct_error_metric(
                 subject=subject,
                 message=(
                     f"Independently verified direct error metric '{stem}' [dimensionless]: "
-                    f"measured '{error_key}'={measured_err:.6g} agrees with reported "
-                    f"relative_error={reported_err:.6g} ({reported_err * 100.0:.4f}%) <= "
-                    f"tolerance {direct_limit * 100.0:.4f}%."
+                    f"measured '{error_key}'={measured_text} agrees with reported "
+                    f"relative_error={reported_text} ({percent_text}) <= "
+                    f"tolerance {limit_text}."
                 ),
             )
         )
@@ -330,12 +337,15 @@ def _verify_direct_error_metrics(
     criteria: dict[str, AcceptanceCriterion] | None = None,
 ) -> tuple[set[str], bool]:
     """Verify every direct error metric; return the keys it consumed and whether all passed."""
-    pairs = _direct_error_metric_pairs(benchmark)
+    pairs = typed_comparisons.legacy_direct_pairs(
+        _direct_error_metric_pairs(benchmark), benchmark, criteria or {}
+    )
     consumed = set(pairs) | set(pairs.values())
     all_passed = True
     for stem, error_key in sorted(pairs.items()):
         metric, direct_findings, direct_passed = _verify_direct_error_metric(
-            benchmark, stem, error_key, (criteria or {}).get(stem)
+            benchmark, stem, error_key,
+            typed_comparisons.legacy_criterion((criteria or {}).get(stem)),
         )
         findings.extend(direct_findings)
         metric_results.append(metric)
@@ -359,7 +369,11 @@ def _verified_message(
     tolerance: float | None,
     criterion: AcceptanceCriterion | None,
 ) -> str:
-    prefix = f"Independently verified '{key}' [{unit}]: measured={measured:.6g}, analytical={analytical:.6g}, "
+    measured_text, analytical_text = format_pair(measured, analytical)
+    prefix = (
+        f"Independently verified '{key}' [{unit}]: measured={measured_text}, "
+        f"analytical={analytical_text}, "
+    )
     use_absolute = (
         criterion is not None
         and criterion.max_absolute_error is not None
@@ -368,16 +382,20 @@ def _verified_message(
         and abs(measured - analytical) <= criterion.max_absolute_error
     )
     if use_absolute:
+        difference_text, absolute_text = format_pair(
+            abs(measured - analytical), criterion.max_absolute_error
+        )
         return (
             prefix
-            + f"absolute error={abs(measured - analytical):.6g} {unit} <= "
-            + f"auditor absolute tolerance {criterion.max_absolute_error:.6g} {unit}."
+            + f"absolute error={difference_text} {unit} <= "
+            + f"auditor absolute tolerance {absolute_text} {unit}."
         )
     source = "auditor tolerance" if criterion is not None else "tolerance"
+    error_text, tolerance_text = format_pair(relative_error, tolerance, percent=True)
     return (
         prefix
-        + f"recomputed error={relative_error * 100.0:.4f}% <= "
-        + f"{source} {tolerance * 100.0:.4f}%."
+        + f"recomputed error={error_text} <= "
+        + f"{source} {tolerance_text}."
     )
 
 
@@ -511,11 +529,33 @@ def _comparison_value_issues(benchmark: NormalizedBenchmark, key: str) -> list[s
     return issues
 
 
+def _reported_error_threshold(
+    measured: float | None,
+    analytical: float | None,
+    tolerance: float | None,
+    criterion: AcceptanceCriterion | None,
+) -> float | None:
+    """Relative threshold for consistency checks; absolute acceptance may supersede it."""
+    if (
+        criterion is not None
+        and criterion.max_absolute_error is not None
+        and measured is not None
+        and analytical is not None
+        and abs(measured - analytical) <= criterion.max_absolute_error
+        and criterion.max_absolute_error > 0.0
+    ):
+        return None
+    return tolerance
+
+
 def _check_reported_errors(
     benchmark: NormalizedBenchmark,
     key: str,
     measured_val: float | None,
     analytical_val: float | None,
+    *,
+    tolerance: float | None = None,
+    criterion: AcceptanceCriterion | None = None,
 ) -> tuple[float | None, float | None, list[Finding], list[str]]:
     raw_reported_err = benchmark.relative_error.get(key)
     reported_err_val: float | None = None
@@ -545,11 +585,18 @@ def _check_reported_errors(
 
     if recomputed_err_val is not None and reported_err_val is not None:
         diff = abs(reported_err_val - recomputed_err_val)
-        allowed = _REL_ERROR_EPSILON * max(1.0, abs(recomputed_err_val))
-        if diff > allowed:
+        threshold = _reported_error_threshold(measured_val, analytical_val, tolerance, criterion)
+        if errors_disagree(
+            reported_err_val, recomputed_err_val,
+            measured=measured_val, analytical=analytical_val, tolerance=threshold,
+        ):
+            short_reported, short_recomputed = format_pair(reported_err_val, recomputed_err_val)
+            long_reported, long_recomputed = format_pair(
+                reported_err_val, recomputed_err_val, digits=8
+            )
             issues.append(
-                f"Reported relative_error ({reported_err_val:.6g}) disagrees with "
-                f"recomputed error ({recomputed_err_val:.6g})."
+                f"Reported relative_error ({short_reported}) disagrees with "
+                f"recomputed error ({short_recomputed})."
             )
             findings.append(
                 Finding(
@@ -557,8 +604,8 @@ def _check_reported_errors(
                     category="failed",
                     subject=f"{benchmark.name}.{key}",
                     message=(
-                        f"Reported relative_error ({reported_err_val:.8g}) contradicts "
-                        f"independently recomputed error ({recomputed_err_val:.8g})."
+                        f"Reported relative_error ({long_reported}) contradicts "
+                        f"independently recomputed error ({long_recomputed})."
                     ),
                     details={
                         "reported": reported_err_val,
@@ -569,6 +616,110 @@ def _check_reported_errors(
                 )
 
     return reported_err_val, recomputed_err_val, findings, issues
+
+
+def _check_decomposition(
+    benchmark: NormalizedBenchmark,
+    findings: list[Finding],
+    consistency_notes: list[str],
+    independent_ok: bool,
+) -> bool:
+    # Internal mathematical decomposition check (e.g., Timoshenko = Euler-Bernoulli + shear)
+    eb_raw = benchmark.details.get("euler_bernoulli_deflection_mm")
+    shear_raw = benchmark.details.get("shear_deflection_mm")
+    tip_analytical_raw = benchmark.analytical.get("tip_deflection_mm")
+    if eb_raw is not None or shear_raw is not None:
+        if (
+            is_finite_number(eb_raw)
+            and is_finite_number(shear_raw)
+            and is_finite_number(tip_analytical_raw)
+        ):
+            eb_plus_shear = float(eb_raw) + float(shear_raw)
+            tip_analytical = float(tip_analytical_raw)
+            diff = abs(eb_plus_shear - tip_analytical)
+            if diff <= _REL_ERROR_EPSILON * max(
+                abs(tip_analytical), abs(float(eb_raw)), abs(float(shear_raw))
+            ):
+                note = (
+                    f"Analytical decomposition consistent: euler_bernoulli ({float(eb_raw):.6g} mm) "
+                    f"+ shear ({float(shear_raw):.6g} mm) = {eb_plus_shear:.6g} mm == "
+                    f"analytical tip_deflection_mm ({tip_analytical:.6g} mm)."
+                )
+                consistency_notes.append(note)
+                findings.append(
+                    Finding(
+                        code="DECOMPOSITION_CONSISTENT",
+                        category="passed",
+                        subject=benchmark.name,
+                        message=note,
+                    )
+                )
+            else:
+                independent_ok = False
+                note = (
+                    f"Analytical decomposition mismatch: euler_bernoulli ({float(eb_raw):.6g} mm) "
+                    f"+ shear ({float(shear_raw):.6g} mm) = {eb_plus_shear:.6g} mm != "
+                    f"analytical tip_deflection_mm ({tip_analytical:.6g} mm)."
+                )
+                consistency_notes.append(note)
+                findings.append(
+                    Finding(
+                        code="DECOMPOSITION_MISMATCH",
+                        category="failed",
+                        subject=benchmark.name,
+                        message=note,
+                    )
+                )
+        else:
+            independent_ok = False
+            findings.append(
+                Finding(
+                    code="CORRUPTED_DECOMPOSITION",
+                    category="failed",
+                    subject=benchmark.name,
+                    message=(
+                        "Deflection decomposition fields (euler_bernoulli_deflection_mm / "
+                        "shear_deflection_mm) are incomplete or non-numeric."
+                    ),
+                )
+            )
+
+    return independent_ok
+
+
+def _verify_special_metrics(
+    benchmark: NormalizedBenchmark,
+    findings: list[Finding],
+    metric_results: list[MetricVerification],
+    criteria: dict[str, AcceptanceCriterion],
+) -> tuple[set[str], bool]:
+    consumed, direct_ok = _verify_direct_error_metrics(
+        benchmark, findings, metric_results, criteria
+    )
+    typed, typed_ok = typed_comparisons.dispatch_typed(
+        benchmark, criteria, consumed, findings, metric_results
+    )
+    return consumed | typed, direct_ok and typed_ok
+
+
+def _check_all_reported_errors(
+    benchmark: NormalizedBenchmark,
+    key: str,
+    measured_val: float | None,
+    analytical_val: float | None,
+    *,
+    tolerance: float | None,
+    criterion: AcceptanceCriterion | None,
+) -> tuple[float | None, float | None, list[Finding], list[str]]:
+    reported, recomputed, findings, issues = _check_reported_errors(
+        benchmark, key, measured_val, analytical_val,
+        tolerance=tolerance, criterion=criterion,
+    )
+    extra = typed_comparisons.equality_extra_findings(benchmark, key, criterion)
+    if extra:
+        findings = [*findings, *extra]
+        issues = [*issues, *(f.message for f in extra)]
+    return reported, recomputed, findings, issues
 
 
 def verify_benchmark(
@@ -586,6 +737,7 @@ def verify_benchmark(
         | set(benchmark.analytical.keys())
         | set(benchmark.relative_error.keys())
         | set(benchmark.tolerance.keys())
+        | typed_comparisons.extra_keys(benchmark)
     )
 
     independent_ok = True
@@ -602,7 +754,7 @@ def verify_benchmark(
             )
         )
 
-    direct_error_keys, direct_ok = _verify_direct_error_metrics(
+    direct_error_keys, direct_ok = _verify_special_metrics(
         benchmark, findings, metric_results, criteria
     )
     if not direct_ok:
@@ -646,7 +798,10 @@ def verify_benchmark(
             issues.extend(f.message for f in tolerance_findings)
 
         reported_err_val, recomputed_err_val, error_findings, error_issues = (
-            _check_reported_errors(benchmark, key, measured_val, analytical_val)
+            _check_all_reported_errors(
+                benchmark, key, measured_val, analytical_val,
+                tolerance=tol_val, criterion=criterion,
+            )
         )
         if error_findings:
             metric_passed = False
@@ -725,63 +880,9 @@ def verify_benchmark(
         benchmark, policy, criteria, metric_results, findings, independent_ok
     )
 
-    # Internal mathematical decomposition check    # Internal mathematical decomposition check (e.g., Timoshenko = Euler-Bernoulli + shear)
-    eb_raw = benchmark.details.get("euler_bernoulli_deflection_mm")
-    shear_raw = benchmark.details.get("shear_deflection_mm")
-    tip_analytical_raw = benchmark.analytical.get("tip_deflection_mm")
-    if eb_raw is not None or shear_raw is not None:
-        if (
-            is_finite_number(eb_raw)
-            and is_finite_number(shear_raw)
-            and is_finite_number(tip_analytical_raw)
-        ):
-            eb_plus_shear = float(eb_raw) + float(shear_raw)
-            tip_analytical = float(tip_analytical_raw)
-            diff = abs(eb_plus_shear - tip_analytical)
-            if diff <= _REL_ERROR_EPSILON * max(1.0, abs(tip_analytical)):
-                note = (
-                    f"Analytical decomposition consistent: euler_bernoulli ({float(eb_raw):.6g} mm) "
-                    f"+ shear ({float(shear_raw):.6g} mm) = {eb_plus_shear:.6g} mm == "
-                    f"analytical tip_deflection_mm ({tip_analytical:.6g} mm)."
-                )
-                consistency_notes.append(note)
-                findings.append(
-                    Finding(
-                        code="DECOMPOSITION_CONSISTENT",
-                        category="passed",
-                        subject=benchmark.name,
-                        message=note,
-                    )
-                )
-            else:
-                independent_ok = False
-                note = (
-                    f"Analytical decomposition mismatch: euler_bernoulli ({float(eb_raw):.6g} mm) "
-                    f"+ shear ({float(shear_raw):.6g} mm) = {eb_plus_shear:.6g} mm != "
-                    f"analytical tip_deflection_mm ({tip_analytical:.6g} mm)."
-                )
-                consistency_notes.append(note)
-                findings.append(
-                    Finding(
-                        code="DECOMPOSITION_MISMATCH",
-                        category="failed",
-                        subject=benchmark.name,
-                        message=note,
-                    )
-                )
-        else:
-            independent_ok = False
-            findings.append(
-                Finding(
-                    code="CORRUPTED_DECOMPOSITION",
-                    category="failed",
-                    subject=benchmark.name,
-                    message=(
-                        "Deflection decomposition fields (euler_bernoulli_deflection_mm / "
-                        "shear_deflection_mm) are incomplete or non-numeric."
-                    ),
-                )
-            )
+    independent_ok = _check_decomposition(
+        benchmark, findings, consistency_notes, independent_ok
+    )
 
     # Sanity-check mesh counts and runtime if present
     for count_key in ("node_count", "element_count"):

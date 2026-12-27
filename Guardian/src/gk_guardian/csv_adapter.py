@@ -14,6 +14,14 @@ import re
 from typing import Any
 
 from .adapters import normalize_input
+from .csv_comparisons import (
+    EXTRA_COLUMNS,
+    add_numeric_values,
+    add_uncertainty,
+    copy_metric_fields,
+    row_mode,
+    uncertainty_sidecar_problem,
+)
 from .csv_vv import VV_METADATA_FIELDS, apply_benchmark_metadata
 from .checks import verify_benchmark
 from .io_safety import (
@@ -48,7 +56,7 @@ OPTIONAL_COLUMNS = (
     "reference_unit",
     "vv_activity",
 )
-ALLOWED_COLUMNS = frozenset(REQUIRED_COLUMNS + OPTIONAL_COLUMNS)
+ALLOWED_COLUMNS = frozenset(REQUIRED_COLUMNS + OPTIONAL_COLUMNS + EXTRA_COLUMNS)
 CONSISTENCY_COLUMNS = ("solver", "solver_version", "evidence_type", "vv_activity")
 
 METADATA_OBJECT_FIELDS = ("git", "ci", "environment")
@@ -144,7 +152,10 @@ def _check_header(header: list[str]) -> list[str]:
     if len(set(names)) != len(names):
         raise _fail("INVALID_CSV_HEADER", "CSV header contains duplicate column names.")
     missing = [name for name in REQUIRED_COLUMNS if name not in names]
-    if missing:
+    # Typed comparisons may omit reference, tolerance, or measured columns.
+    # Each row is checked again after its comparison mode is resolved.
+    deferrable = {"measured", "analytical", "tolerance"}
+    if missing and not all(name in deferrable for name in missing):
         raise _fail(
             "INVALID_CSV_HEADER",
             "CSV header is missing required column(s): " + ", ".join(missing) + ".",
@@ -191,6 +202,12 @@ def _read_rows(text: str) -> list[tuple[int, dict[str, str]]]:
     except csv.Error as exc:
         raise _fail("CORRUPTED_CSV", f"Malformed CSV near line {reader.line_num}: {exc}.") from exc
     if not rows:
+        missing = [name for name in REQUIRED_COLUMNS if name not in header]
+        if missing:
+            raise _fail(
+                "INVALID_CSV_HEADER",
+                "CSV header is missing required column(s): " + ", ".join(missing) + ".",
+            )
         raise _fail("EMPTY_CSV", "CSV input contains a header but no metric rows.")
     return rows
 
@@ -224,16 +241,26 @@ def _check_consistency(
             )
 
 
-def _add_metric(bench: dict[str, Any], row: dict[str, str], line: int) -> None:
+def _add_metric(
+    bench: dict[str, Any], row: dict[str, str], line: int, policy: Any = None
+) -> None:
     metric = row["metric"]
-    if metric in bench["measured"]:
+    if metric in bench["measured"] or metric in bench["units"]:
         raise _fail(
             "DUPLICATE_CSV_METRIC",
             f"CSV line {line}: duplicate (benchmark, metric) row "
             f"({row['benchmark']!r}, {metric!r}).",
         )
-    for column in ("measured", "analytical", "tolerance"):
-        bench[column][metric] = _parse_number(row[column], column, line)
+    mode = row_mode(row, policy)
+    if mode == "equality":
+        missing = [name for name in REQUIRED_COLUMNS if name not in row]
+        if missing:
+            raise _fail(
+                "INVALID_CSV_HEADER",
+                "CSV header is missing required column(s): " + ", ".join(missing) + ".",
+            )
+    add_numeric_values(bench, row, line, mode, _parse_number, _fail)
+    add_uncertainty(bench, row, line, _parse_number, _fail)
     if row.get("relative_error"):
         error = _parse_number(row["relative_error"], "relative_error", line)
         if error < 0:
@@ -274,6 +301,7 @@ def _check_mixed_claims(
         for field_name in SEPARATE_UNIT_COLUMNS.values():
             if metric in bench.get(field_name, {}):
                 single[field_name] = {metric: bench[field_name][metric]}
+        copy_metric_fields(single, bench, metric)
         normalized = normalize_input(single)
         _, metric_findings = verify_benchmark(normalized.benchmarks[0], policy=policy)
         for finding in metric_findings:
@@ -433,7 +461,7 @@ def parse_csv_report(
             claims[name] = {}
         else:
             _check_consistency(name, first_rows[name], row, line)
-        _add_metric(benchmarks[name], row, line)
+        _add_metric(benchmarks[name], row, line, policy)
         claim = row.get("claimed_ok", "")
         claims[name][row["metric"]] = _parse_bool(claim, line) if claim else None
 
@@ -441,7 +469,9 @@ def parse_csv_report(
     payload: dict[str, Any] = {}
     if metadata is not None:
         payload.update(_validate_metadata(metadata))
-    problem = apply_benchmark_metadata(payload, benchmarks)
+    problem = uncertainty_sidecar_problem(payload, benchmarks)
+    if problem is None:
+        problem = apply_benchmark_metadata(payload, benchmarks)
     if problem is not None:
         raise _fail("INVALID_METADATA", problem)
     payload["benchmarks"] = benchmarks
