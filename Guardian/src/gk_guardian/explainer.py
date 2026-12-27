@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 import json
 from typing import Any, Protocol, runtime_checkable
 
+from .explanation_limits import (
+    MAX_PROMPT_BUNDLE_BYTES,
+    MAX_PROVIDER_NAME_CHARS,
+    explanation_limits,
+)
+from .explanation_recorded import has_unsafe_characters, recorded_text_unsafe
 from .output_safety import escape_markdown
 from .explanation_access import (
     declared_transmission,
     neutralize_prompt_data,
     redact_anchor,
-    redact_report,
     resolve_authorization,
 )
 from .explanation_audit import AUDIT_GROUPS, build_audit_entries, build_claim_citations
@@ -38,15 +44,20 @@ from .explanation_models import (
     json_safe,
     report_fingerprint,
     required_caveats,
+    thaw,
 )
 from .explanation_templates import (
     ANCHOR_TEMPLATES,
     APPROVED_TEMPLATES,
-    available_template_claims,
+    compact_template_selections,
     export_template_catalog,
     render_template_claim,
 )
-from .grounding import materialize_template_claims, validate_explanation_grounding
+from .grounding import (
+    materialize_template_claims,
+    required_descriptive_coverage,
+    validate_explanation_grounding,
+)
 from .grounding_structure import is_text, normalize_explanation
 
 # Public compatibility constant; the template catalog owns this statement.
@@ -67,7 +78,20 @@ GROUNDING_RULES = (
     "Every claim must cite one or more existing evidence anchor IDs from this report.",
     "Preserve the overall verdict, all three assessment axes, and the recorded data origin exactly.",
     "Do not invent findings, benchmarks, metrics, artifacts, hashes, units, or numeric values.",
-    "Cite every failed and missing finding; do not dismiss, suppress, or override any finding.",
+    (
+        "Describe every failed and missing finding, every failed metric, and all three assessment "
+        + "axes using the descriptive templates listed in required_coverage. Generic review actions "
+        + "do not satisfy this requirement. Do not dismiss, suppress, or override any finding."
+    ),
+    (
+        "Copy report_sha256, verdict, assessment axes, and data origin from the supplied response "
+        + "schema. Include every selection in required_caveats. Do not repeat claims, and obey "
+        + "the limits in response_schema."
+    ),
+    (
+        "available_template_claims maps each template_id to the evidence anchor IDs for which it "
+        + "is available. Omit claim text to let Guardian render the approved template."
+    ),
     "Include every required caveat verbatim in the specified section with its required citations.",
     "Do not describe simulated evidence as physical or experimental validation.",
     "Do not claim that evidence is complete unless evidence completeness is COMPLETE.",
@@ -272,6 +296,74 @@ def requires_external_ai_authorization(provider: Any) -> bool:
     return not declared
 
 
+class PromptBundleSizeError(ValueError):
+    """The prompt bundle exceeds its documented maximum size."""
+
+
+def _compact_json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _check_bundle_size(size: int) -> None:
+    if size > MAX_PROMPT_BUNDLE_BYTES:
+        raise PromptBundleSizeError(
+            f"PROMPT_BUNDLE_TOO_LARGE: prompt bundle exceeds the limit of "
+            f"{MAX_PROMPT_BUNDLE_BYTES} bytes. Use a smaller verification report; "
+            "no prompt bundle was exported."
+        )
+
+
+def _response_schema(report: VerificationReport) -> dict[str, Any]:
+    return {
+        "report_sha256": report_fingerprint(report),
+        "verdict": report.verdict,
+        "evidence_integrity": report.assessment.evidence_integrity.status,
+        "numerical_consistency": report.assessment.numerical_consistency.status,
+        "evidence_completeness": report.assessment.evidence_completeness.status,
+        "data_origin": report.evidence_classification.classification,
+        "claims": {
+            "allowed_sections": list(SECTIONS),
+            "required_fields": ["section", "template_id", "evidence_refs"],
+            "optional_fields": ["text", "assertions"],
+            "allowed_template_ids": list(APPROVED_TEMPLATES),
+            "assertion_fields": ["field", "value"],
+            "limits": explanation_limits(),
+        },
+    }
+
+
+def _prompt_catalog(
+    catalog: tuple[EvidenceAnchor, ...], redact: bool
+) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    for anchor in catalog:
+        if redact:
+            entry = redact_anchor(anchor)
+        else:
+            entry = {
+                "anchor_id": anchor.anchor_id,
+                "kind": anchor.kind,
+                "facts": thaw(anchor.facts),
+            }
+        entries.append(entry)
+    return entries
+
+
+def _report_metadata(report: VerificationReport, redact: bool) -> dict[str, Any]:
+    if redact:
+        return {"guardian_schema_version": report.guardian_schema_version, "redacted": True}
+    data = json_safe(report.to_dict())
+    keys = (
+        "guardian_schema_version", "input_format", "source_path", "claimed_ok",
+        "claimed_overall_ok", "independent_math_ok", "policy_version", "policy_sha256",
+    )
+    metadata = {key: data[key] for key in keys if key in data}
+    classification = data.get("evidence_classification", {})
+    if isinstance(classification, dict) and "signals" in classification:
+        metadata["data_origin_signals"] = classification["signals"]
+    return metadata
+
+
 def build_grounded_prompt_bundle(
     report: VerificationReport,
     *,
@@ -283,57 +375,44 @@ def build_grounded_prompt_bundle(
     authorized = resolve_authorization(allow_external_ai, external_ai_config)
     if authorized is None or type(redact) is not bool:
         raise ValueError("External AI authorization and redaction options must be explicit booleans.")
+    _check_bundle_size(len(_compact_json(json_safe(report.to_dict())).encode("utf-8")))
     catalog = extract_evidence_catalog(report)
-    if redact:
-        report_data = redact_report(report)
-        catalog_data = [redact_anchor(anchor) for anchor in catalog]
-    else:
-        report_data = json_safe(report.to_dict())
-        catalog_data = [anchor.to_dict() for anchor in catalog]
-    report_data = neutralize_prompt_data(report_data)
-    catalog_data = neutralize_prompt_data(catalog_data)
+    schema = _response_schema(report)
+    prompt_data: dict[str, Any] = {
+        "report_sha256": schema["report_sha256"],
+        "response_schema": schema,
+        "required_caveats": [
+            {
+                "section": caveat.section,
+                "template_id": caveat.template_id,
+                "evidence_refs": list(caveat.evidence_refs),
+            }
+            for caveat in required_caveats(report)
+        ],
+        "required_coverage": required_descriptive_coverage(catalog),
+        "report_metadata": _report_metadata(report, redact),
+        "evidence_catalog": _prompt_catalog(catalog, redact),
+    }
+    if not redact:
+        prompt_data["available_template_claims"] = compact_template_selections(catalog)
+    # Only recorded evidence is filtered; template identifiers and response
+    # structure are fixed by Guardian and must remain usable by the provider.
+    for key in ("report_metadata", "evidence_catalog"):
+        prompt_data[key] = neutralize_prompt_data(prompt_data[key], catalog)
+    fenced = fence_data(prompt_data)
     detections = scan_report(report)
     if redact:
         # Keep detection categories without exporting additional report details.
         detections = [{"categories": item["categories"]} for item in detections]
-    prompt_data: dict[str, Any] = {
-        "verification_report": report_data,
-        "evidence_catalog": catalog_data,
-    }
-    if not redact:
-        prompt_data["available_template_claims"] = neutralize_prompt_data(
-            available_template_claims(catalog)
-        )
-    fenced = fence_data(prompt_data)
     template_catalog = export_template_catalog()
-    return {
-        "verification_report": report_data,
-        "evidence_catalog": catalog_data,
-        "template_catalog": template_catalog,
-        "grounding_rules": list(GROUNDING_RULES),
-        "required_caveats": [caveat.to_dict() for caveat in required_caveats(report)],
-        "response_schema": {
-            "report_sha256": report_fingerprint(report),
-            "verdict": report.verdict,
-            "evidence_integrity": report.assessment.evidence_integrity.status,
-            "numerical_consistency": report.assessment.numerical_consistency.status,
-            "evidence_completeness": report.assessment.evidence_completeness.status,
-            "data_origin": report.evidence_classification.classification,
-            "claims": {
-                "allowed_sections": list(SECTIONS),
-                "required_fields": ["section", "template_id", "evidence_refs"],
-                "optional_fields": ["text", "assertions"],
-                "allowed_template_ids": list(APPROVED_TEMPLATES),
-                "assertion_fields": ["field", "value"],
-            },
-        },
-        "system_instructions": list(SYSTEM_INSTRUCTIONS),
+    bundle = {
+        "bundle_version": "2.0.0",
         "untrusted_data": {
             "trust": "untrusted_data",
             "begin_delimiter": DATA_BEGIN,
             "end_delimiter": DATA_END,
             "encoding": "json",
-            "content": fenced,
+            "message_index": 1,
         },
         "prompt_injection": {
             "detected": bool(detections),
@@ -356,11 +435,13 @@ def build_grounded_prompt_bundle(
                 "role": "system",
                 "content": "\n".join(SYSTEM_INSTRUCTIONS + GROUNDING_RULES)
                 + "\nApproved template catalog:\n"
-                + json.dumps(template_catalog, sort_keys=True, allow_nan=False),
+                + _compact_json(template_catalog),
             },
             {"role": "user", "content": fenced},
         ],
     }
+    _check_bundle_size(len((_compact_json(bundle) + "\n").encode("utf-8")))
+    return bundle
 
 
 def build_external_prompt_bundle(
@@ -436,11 +517,16 @@ def explain_verification_report(
         name = getattr(selected, "name", type(selected).__name__)
         if not is_text(name):
             return _rejected(provider_name, "MALFORMED_PROVIDER", "Provider name must be a non-empty string.")
-        if unsafe_text(name):
+        if (
+            len(name) > MAX_PROVIDER_NAME_CHARS
+            or has_unsafe_characters(name)
+            or unsafe_text(name)
+            or recorded_text_unsafe(name)
+        ):
             return _rejected(
                 provider_name,
                 "MALFORMED_PROVIDER",
-                "Provider name contains instruction-like text or an engineering decision.",
+                "Provider name is too long or contains unsafe text or an unsupported engineering claim.",
             )
         provider_name = name
         before = report_fingerprint(report)
@@ -490,6 +576,15 @@ def explain_verification_report(
 
 
 def _safe_result(result: ExplanationResult) -> ExplanationResult:
+    name = result.provider_name
+    if (
+        not is_text(name)
+        or len(name) > MAX_PROVIDER_NAME_CHARS
+        or has_unsafe_characters(name)
+        or unsafe_text(name)
+        or recorded_text_unsafe(name)
+    ):
+        result = replace(result, provider_name="unknown")
     if (
         result.status == "GROUNDED"
         and isinstance(result.explanation, GroundedExplanation)
@@ -618,4 +713,4 @@ def render_prompt_bundle_json(
     bundle = build_grounded_prompt_bundle(
         report, allow_external_ai=allow_external_ai, redact=redact
     )
-    return json.dumps(bundle, indent=2, allow_nan=False) + "\n"
+    return _compact_json(bundle) + "\n"

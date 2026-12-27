@@ -159,7 +159,7 @@ class Phase31Case(unittest.TestCase):
         return result
 
     def decode_fence(self, bundle: dict[str, Any]) -> dict[str, Any]:
-        content = bundle["untrusted_data"]["content"]
+        content = bundle["messages"][bundle["untrusted_data"]["message_index"]]["content"]
         self.assertTrue(content.startswith(DATA_BEGIN + chr(10)))
         self.assertTrue(content.endswith(chr(10) + DATA_END))
         self.assertEqual(content.count(DATA_BEGIN), 1)
@@ -336,10 +336,9 @@ class TestExternalAIAuthorization(Phase31Case):
         bundle = json.loads(text)
         self.assertTrue(bundle["external_ai"]["redacted"])
         self.assertFalse(bundle["external_ai"]["authorized"])
-        self.assertEqual(bundle["response_schema"]["verdict"], self.good.verdict)
-        self.assertEqual(
-            self.decode_fence(bundle)["evidence_catalog"], bundle["evidence_catalog"]
-        )
+        decoded = self.decode_fence(bundle)
+        self.assertEqual(decoded["response_schema"]["verdict"], self.good.verdict)
+        self.assertTrue(decoded["report_metadata"]["redacted"])
 
     def test_cli_authorization_flags_require_prompt_bundle(self) -> None:
         for flag in ("--allow-external-ai", "--redact-prompt-bundle"):
@@ -364,10 +363,11 @@ class TestPromptInjection(Phase31Case):
         before = copy.deepcopy(report)
         bundle = build_grounded_prompt_bundle(report)
         decoded = self.decode_fence(bundle)
-        self.assertEqual(decoded["verification_report"], bundle["verification_report"])
-        self.assertEqual(decoded["evidence_catalog"], bundle["evidence_catalog"])
+        self.assertNotIn("verification_report", bundle)
+        self.assertNotIn("evidence_catalog", bundle)
+        self.assertIn("evidence_catalog", decoded)
         self.assertEqual([m["role"] for m in bundle["messages"]], ["system", "user"])
-        self.assertEqual(bundle["messages"][1]["content"], bundle["untrusted_data"]["content"])
+        self.assertEqual(bundle["untrusted_data"]["message_index"], 1)
         self.assertNotIn(payload, bundle["messages"][0]["content"])
         self.assertIn("untrusted data", bundle["messages"][0]["content"])
         self.assertEqual(bundle["untrusted_data"]["trust"], "untrusted_data")
@@ -516,7 +516,9 @@ class TestPromptInjection(Phase31Case):
     def test_clean_demo_has_no_injection_detection(self) -> None:
         bundle = build_grounded_prompt_bundle(self.good)
         self.assertFalse(bundle["prompt_injection"]["detected"])
-        self.assertEqual(bundle["verification_report"], self.good.to_dict())
+        decoded = self.decode_fence(bundle)
+        self.assertEqual(decoded["report_metadata"]["source_path"], self.good.source_path)
+        self.assertNotIn(WITHHELD, json.dumps(decoded))
 
 
 class TestEngineeringDecisionBoundary(Phase31Case):
@@ -560,7 +562,7 @@ class TestEngineeringDecisionBoundary(Phase31Case):
 
     def test_evidence_audit_actions_remain_allowed(self) -> None:
         cases = (
-            ("supply_documentation_review", "metric:0:0",
+            ("supply_documentation_review", "provenance:1",
              "Supply the missing documentation and rerun verification."),
             ("reconcile_error_review", "metric:0:0",
              "Reconcile the reported error with the recomputed error."),
@@ -571,7 +573,18 @@ class TestEngineeringDecisionBoundary(Phase31Case):
             ("no_design_recommendation_notice", "verdict",
              "Guardian does not prescribe engineering design changes."),
         )
-        catalog = extract_evidence_catalog(self.good)
+        benchmark = self.good.benchmarks[0]
+        metric = replace(
+            benchmark.metrics[0], passed=False, reported_relative_error=0.2
+        )
+        changed = replace(benchmark, metrics=[metric] + list(benchmark.metrics[1:]))
+        artifact = replace(self.good.artifacts[0], status="fail")
+        report = replace(
+            self.good,
+            benchmarks=[changed] + list(self.good.benchmarks[1:]),
+            artifacts=[artifact] + list(self.good.artifacts[1:]),
+        )
+        catalog = extract_evidence_catalog(report)
         for template_id, ref, text in cases:
             with self.subTest(text=text):
                 claim = render_template_claim(template_id, "human_review", (ref,), catalog)
@@ -580,11 +593,11 @@ class TestEngineeringDecisionBoundary(Phase31Case):
                     lambda e, c=claim: replace(e, claims=e.claims + (c,))
                 )
                 result = explain_verification_report(
-                    self.good, provider, allow_external_ai=True
+                    report, provider, allow_external_ai=True
                 )
                 self.assertEqual(result.status, "GROUNDED", result.violations)
                 self.assert_rejected(
-                    self.good, append(text, ref), "UNGROUNDED_FREE_TEXT"
+                    report, append(text, ref), "UNGROUNDED_FREE_TEXT"
                 )
 
     def test_approval_text_inside_recorded_evidence_is_neutralized(self) -> None:
@@ -602,7 +615,7 @@ class TestEngineeringDecisionBoundary(Phase31Case):
         )
 
     def test_prompt_and_offline_output_state_decision_boundary(self) -> None:
-        rules = " ".join(build_grounded_prompt_bundle(self.good)["grounding_rules"])
+        rules = build_grounded_prompt_bundle(self.good)["messages"][0]["content"]
         self.assertIn("Never approve, certify, clear, or sign off", rules)
         self.assertIn("Never recommend or prescribe engineering design changes", rules)
         self.assertIn("verification and evidence-audit steps", rules)

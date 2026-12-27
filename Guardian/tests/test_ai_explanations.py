@@ -80,7 +80,12 @@ def _template_provider(template_id: str, section: str, ref: str) -> MockProvider
         def generate(self, report: Any, evidence_catalog: Any) -> Any:
             base = DeterministicOfflineExplainer().generate(report, evidence_catalog)
             claim = render_template_claim(template_id, section, (ref,), evidence_catalog)
-            return replace(base, claims=base.claims + (claim,))
+            remaining = tuple(
+                c for c in base.claims
+                if (c.template_id, c.section, c.evidence_refs)
+                != (claim.template_id, claim.section, claim.evidence_refs)
+            )
+            return replace(base, claims=remaining + (claim,))
 
     return TemplateProvider(lambda e: e)
 
@@ -752,27 +757,25 @@ class TestExplanationCLI(ExplanationTestCase):
         self.assertEqual(
             set(bundle),
             {
-                "verification_report",
-                "evidence_catalog",
-                "template_catalog",
-                "grounding_rules",
-                "required_caveats",
-                "response_schema",
-                "system_instructions",
+                "bundle_version",
                 "untrusted_data",
                 "prompt_injection",
                 "external_ai",
                 "messages",
             },
         )
-        self.assertEqual(bundle["verification_report"], self.good.to_dict())
+        content = bundle["messages"][bundle["untrusted_data"]["message_index"]]["content"]
+        decoded = json.loads(content.splitlines()[1])
         self.assertEqual(
-            bundle["evidence_catalog"],
-            [a.to_dict() for a in extract_evidence_catalog(self.good)],
+            decoded["evidence_catalog"],
+            [
+                {"anchor_id": a.anchor_id, "kind": a.kind, "facts": a.to_dict()["facts"]}
+                for a in extract_evidence_catalog(self.good)
+            ],
         )
         self.assertNotIn("secret-value-not-for-export", output.read_text(encoding="utf-8"))
-        bundle["verification_report"]["benchmarks"].clear()
-        self.assertEqual(len(self.good.benchmarks), 1)
+        decoded["evidence_catalog"][-1]["facts"].clear()
+        self.assertTrue(extract_evidence_catalog(self.good)[-1].facts.items)
 
     def test_prompt_bundle_alone_does_not_generate_explanation(self) -> None:
         output = self.base / "prompt.json"

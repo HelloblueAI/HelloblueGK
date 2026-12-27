@@ -153,7 +153,7 @@
       },
       {
         "section": "evidence",
-        "text": "For benchmark 'simply_supported_steel_beam', metric 'max_bending_stress_mpa' (unit: MPa), measured=24, analytical=24, recomputed_error=0.0000%, tolerance=0.5000%; the independent check passed.",
+        "text": "For benchmark 'simply_supported_steel_beam', metric 'max_bending_stress_mpa' (unit: 'MPa'), measured=24, analytical=24, recomputed_error=0.0000%, tolerance=0.5000%; the independent check passed.",
         "evidence_refs": [
           "metric:0:0"
         ],
@@ -183,7 +183,7 @@
       },
       {
         "section": "evidence",
-        "text": "For benchmark 'simply_supported_steel_beam', metric 'midspan_deflection_mm' (unit: mm), measured=1.6, analytical=1.6, recomputed_error=0.0000%, tolerance=0.5000%; the independent check passed.",
+        "text": "For benchmark 'simply_supported_steel_beam', metric 'midspan_deflection_mm' (unit: 'mm'), measured=1.6, analytical=1.6, recomputed_error=0.0000%, tolerance=0.5000%; the independent check passed.",
         "evidence_refs": [
           "metric:0:1"
         ],
@@ -213,7 +213,7 @@
       },
       {
         "section": "evidence",
-        "text": "For benchmark 'simply_supported_steel_beam', metric 'support_reaction_kn' (unit: kN), measured=10, analytical=10, recomputed_error=0.0000%, tolerance=0.5000%; the independent check passed.",
+        "text": "For benchmark 'simply_supported_steel_beam', metric 'support_reaction_kn' (unit: 'kN'), measured=10, analytical=10, recomputed_error=0.0000%, tolerance=0.5000%; the independent check passed.",
         "evidence_refs": [
           "metric:0:2"
         ],

@@ -24,9 +24,9 @@
 - Provenance field 'environment.host' has status pass. Host execution environment recorded: Linux (x86\_64), Python 3.13.5. (Evidence: provenance:3)
 - Provenance field 'environment.solver' has status pass. Solver and version recorded: fea-structural-py 910b12672903. (Evidence: provenance:4)
 - Benchmark 'simply\_supported\_steel\_beam' passed independent verification. (Evidence: benchmark:0)
-- For benchmark 'simply\_supported\_steel\_beam', metric 'max\_bending\_stress\_mpa' (unit: MPa), measured=24, analytical=24, recomputed\_error=0.0000%, tolerance=0.5000%; the independent check passed. (Evidence: metric:0:0)
-- For benchmark 'simply\_supported\_steel\_beam', metric 'midspan\_deflection\_mm' (unit: mm), measured=1.6, analytical=1.6, recomputed\_error=0.0000%, tolerance=0.5000%; the independent check passed. (Evidence: metric:0:1)
-- For benchmark 'simply\_supported\_steel\_beam', metric 'support\_reaction\_kn' (unit: kN), measured=10, analytical=10, recomputed\_error=0.0000%, tolerance=0.5000%; the independent check passed. (Evidence: metric:0:2)
+- For benchmark 'simply\_supported\_steel\_beam', metric 'max\_bending\_stress\_mpa' (unit: 'MPa'), measured=24, analytical=24, recomputed\_error=0.0000%, tolerance=0.5000%; the independent check passed. (Evidence: metric:0:0)
+- For benchmark 'simply\_supported\_steel\_beam', metric 'midspan\_deflection\_mm' (unit: 'mm'), measured=1.6, analytical=1.6, recomputed\_error=0.0000%, tolerance=0.5000%; the independent check passed. (Evidence: metric:0:1)
+- For benchmark 'simply\_supported\_steel\_beam', metric 'support\_reaction\_kn' (unit: 'kN'), measured=10, analytical=10, recomputed\_error=0.0000%, tolerance=0.5000%; the independent check passed. (Evidence: metric:0:2)
 - Artifact 'steel\_beam\_results.csv' (role 'results\_table') has status pass; expected SHA-256=bf13fe95c631fb155696aa08b6807ea1ea516d9b44a62d28db404463ac5ffd13; actual SHA-256=bf13fe95c631fb155696aa08b6807ea1ea516d9b44a62d28db404463ac5ffd13. (Evidence: artifact:0)
 - Artifact 'steel\_beam\_spec.txt' (role 'input\_specification') has status pass; expected SHA-256=99ef2c2b3d0149830d9cbfabac67ade27589d27298280bc33eff97c5764b9f61; actual SHA-256=99ef2c2b3d0149830d9cbfabac67ade27589d27298280bc33eff97c5764b9f61. (Evidence: artifact:1)
 

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import math
+import re
 from typing import Any, Literal
 
 from .models import GuardianReport
@@ -89,6 +90,8 @@ class EvidenceAnchor:
     kind: str
     statement: str
     facts: FrozenFacts = FrozenFacts()
+    # Recorded identifiers that contradict this report; not exported as separate data.
+    contextual_unsafe: tuple[str, ...] = ()
 
     def get(self, key: str, default: Any = None) -> Any:
         return self.facts.get(key, default)
@@ -208,6 +211,43 @@ def format_percent(value: Any) -> str:
     return str(value)
 
 
+def format_error_comparison(error: Any, tolerance: Any) -> tuple[str, str]:
+    """Increase precision when default percentage rounding hides a comparison difference."""
+    default = (format_percent(error), format_percent(tolerance))
+    numeric = all(
+        isinstance(v, (int, float)) and not isinstance(v, bool)
+        for v in (error, tolerance)
+    )
+    if not numeric or error == tolerance:
+        return default
+    try:
+        left, right = float(error) * 100.0, float(tolerance) * 100.0
+    except OverflowError:
+        return default
+    if not (math.isfinite(left) and math.isfinite(right)):
+        return default
+    if _same_order(left, right, default):
+        return default
+    for digits in range(5, 13):
+        pair = (f"{left:.{digits}f}%", f"{right:.{digits}f}%")
+        if _same_order(left, right, pair):
+            return pair
+    return _scientific_percentages(left, right)
+
+
+def _same_order(left: float, right: float, pair: tuple[str, str]) -> bool:
+    a, b = float(pair[0][:-1]), float(pair[1][:-1])
+    return (a > b) == (left > right) and (a < b) == (left < right)
+
+
+def _scientific_percentages(left: float, right: float) -> tuple[str, str]:
+    for digits in range(6, 18):
+        pair = (f"{left:.{digits}e}%", f"{right:.{digits}e}%")
+        if _same_order(left, right, pair):
+            return pair
+    return repr(left) + "%", repr(right) + "%"
+
+
 def _summary_anchors(report: VerificationReport) -> list[EvidenceAnchor]:
     anchors = [
         make_anchor(
@@ -300,6 +340,22 @@ def _finding_anchors(report: VerificationReport) -> list[EvidenceAnchor]:
     return anchors
 
 
+def _error_mismatch(metric: Any) -> bool:
+    reported, recomputed = metric.reported_relative_error, metric.recomputed_relative_error
+    numeric = all(
+        isinstance(v, (int, float)) and not isinstance(v, bool)
+        for v in (reported, recomputed)
+    )
+    if numeric:
+        try:
+            if math.isfinite(reported) and math.isfinite(recomputed):
+                if abs(reported - recomputed) > 1e-6 * max(1.0, abs(recomputed)):
+                    return True
+        except OverflowError:
+            return True
+    return any("relative_error" in str(issue) for issue in metric.issues)
+
+
 def _benchmark_anchors(report: VerificationReport) -> list[EvidenceAnchor]:
     anchors: list[EvidenceAnchor] = []
     for i, b in enumerate(report.benchmarks):
@@ -320,12 +376,15 @@ def _benchmark_anchors(report: VerificationReport) -> list[EvidenceAnchor]:
         for j, m in enumerate(b.metrics):
             unit = m.unit if m.unit else "unavailable"
             check = "passed" if m.passed else "failed"
+            error_text, tolerance_text = format_error_comparison(
+                m.recomputed_relative_error, m.tolerance
+            )
             statement = (
-                f"For benchmark '{b.name}', metric '{m.metric}' (unit: {unit}), "
+                f"For benchmark '{b.name}', metric '{m.metric}' (unit: '{unit}'), "
                 f"measured={format_number(m.measured)}, "
                 f"analytical={format_number(m.analytical)}, "
-                f"recomputed_error={format_percent(m.recomputed_relative_error)}, "
-                f"tolerance={format_percent(m.tolerance)}; the independent check {check}."
+                f"recomputed_error={error_text}, "
+                f"tolerance={tolerance_text}; the independent check {check}."
             )
             anchors.append(
                 make_anchor(
@@ -341,6 +400,7 @@ def _benchmark_anchors(report: VerificationReport) -> list[EvidenceAnchor]:
                     recomputed_error=m.recomputed_relative_error,
                     tolerance=m.tolerance,
                     passed=m.passed,
+                    error_mismatch=_error_mismatch(m),
                 )
             )
     return anchors
@@ -371,15 +431,43 @@ def _artifact_anchors(report: VerificationReport) -> list[EvidenceAnchor]:
     return anchors
 
 
+def _recorded_identifier_values(report: VerificationReport) -> set[str]:
+    values: set[Any] = set()
+    for benchmark in report.benchmarks:
+        values.update((benchmark.name, benchmark.solver, benchmark.solver_version))
+        for metric in benchmark.metrics:
+            values.update((metric.metric, metric.unit))
+    for artifact in report.artifacts:
+        values.update((artifact.benchmark, artifact.path, artifact.role))
+    for provenance in report.provenance:
+        values.update((provenance.field,))
+        if isinstance(provenance.value, str):
+            values.add(provenance.value)
+    return {value for value in values if isinstance(value, str) and value}
+
+
 def extract_evidence_catalog(report: VerificationReport) -> tuple[EvidenceAnchor, ...]:
     """Extract a deterministic catalog, including failed and missing evidence, from a report."""
-    return tuple(
+    from .grounding_semantics import check_semantics
+
+    anchors = (
         _summary_anchors(report)
         + _provenance_anchors(report)
         + _finding_anchors(report)
         + _benchmark_anchors(report)
         + _artifact_anchors(report)
     )
+    contradictory: set[str] = set()
+    for value in _recorded_identifier_values(report):
+        if len(value) > 2048:
+            continue
+        cleaned = "".join(ch if ch.isprintable() else " " for ch in value)
+        separated = re.sub(r"[_-]+", " ", cleaned)
+        if any(check_semantics(text, report, 0) for text in dict.fromkeys((value, cleaned, separated))):
+            contradictory.update((value, cleaned))
+    if contradictory:
+        anchors[0] = replace(anchors[0], contextual_unsafe=tuple(sorted(contradictory)))
+    return tuple(anchors)
 
 
 HUMAN_REVIEW_CAVEAT = (

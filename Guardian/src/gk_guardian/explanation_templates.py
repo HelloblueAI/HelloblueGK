@@ -15,13 +15,19 @@ from .explanation_models import (
     EvidenceAnchor,
     ExplanationClaim,
     GroundingViolation,
+    format_error_comparison,
     format_number,
-    format_percent,
     thaw,
+)
+from .explanation_recorded import (
+    has_unsafe_characters,
+    identifier_unsafe,
+    safe_template_slots,
+    unsafe_identifiers,
 )
 from .explanation_safety import neutralize_claim
 
-TEMPLATE_CATALOG_VERSION = "3.2.0"
+TEMPLATE_CATALOG_VERSION = "3.3.0"
 
 NO_APPROVAL_STATEMENT = (
     "Guardian does not approve engineering decisions; qualified human engineering review is required."
@@ -77,14 +83,17 @@ def _assessment_slots(anchors: tuple[EvidenceAnchor, ...]) -> Slots:
 def _metric_slots(anchors: tuple[EvidenceAnchor, ...]) -> Slots:
     anchor = anchors[0]
     unit = anchor.get("unit")
+    error_text, tolerance_text = format_error_comparison(
+        anchor.get("recomputed_error"), anchor.get("tolerance"),
+    )
     return {
         "benchmark": str(anchor.get("benchmark_id")),
         "metric": str(anchor.get("metric_name")),
         "unit": str(unit if unit else "unavailable"),
         "measured": format_number(anchor.get("measured")),
         "analytical": format_number(anchor.get("analytical")),
-        "error": format_percent(anchor.get("recomputed_error")),
-        "tolerance": format_percent(anchor.get("tolerance")),
+        "error": error_text,
+        "tolerance": tolerance_text,
         "check": "passed" if anchor.get("passed") else "failed",
     }
 
@@ -193,6 +202,60 @@ def _incomplete(anchors: tuple[EvidenceAnchor, ...]) -> bool:
     )
 
 
+_ARTIFACT_PROBLEM_CODES = frozenset({
+    "ARTIFACT_HARDLINK_REJECTED",
+    "ARTIFACT_NOT_LOCALLY_VERIFIED",
+    "ARTIFACT_READ_ERROR",
+    "ARTIFACT_SHA256_MISMATCH",
+    "ARTIFACT_SIZE_MISMATCH",
+    "CONTRADICTORY_ARTIFACT_PATH",
+    "CORRUPTED_ARTIFACT_ENTRY",
+    "CORRUPTED_ARTIFACT_SHA256",
+    "CSV_INPUT_NOT_IN_MANIFEST",
+    "CSV_INPUT_SHA256_MISMATCH",
+    "DUPLICATE_ARTIFACT_PATH",
+    "EPHEMERAL_SOURCE_ARTIFACT",
+    "MISSING_ARTIFACT_MANIFEST",
+    "MISSING_REQUIRED_ARTIFACT_PATH",
+    "MISSING_REQUIRED_ARTIFACT_ROLE",
+    "NO_VERIFIED_ARTIFACTS",
+    "REQUIRED_ARTIFACT_PATH_FAILED",
+    "REQUIRED_ARTIFACT_ROLE_FAILED",
+    "SOURCE_ARTIFACT_INTEGRITY_FAILED",
+    "SOURCE_ARTIFACT_NOT_VERIFIED",
+    "UNAVAILABLE_ARTIFACT_FILE",
+    "UNHASHED_SOURCE_ARTIFACT",
+    "UNSAFE_ARTIFACT_PATH",
+    "UNSAFE_SOURCE_ARTIFACT_PATH",
+})
+
+
+def _problem_finding(anchor: EvidenceAnchor) -> bool:
+    return anchor.kind == "finding" and anchor.get("severity") in (
+        "failed", "missing", "human_review"
+    )
+
+
+def _needs_documentation(anchor: EvidenceAnchor) -> bool:
+    if anchor.kind == "finding":
+        return _problem_finding(anchor) and is_missing(anchor)
+    return _missing_anchor(anchor)
+
+
+def _needs_artifact_restore(anchor: EvidenceAnchor) -> bool:
+    if anchor.kind == "artifact":
+        return anchor.get("status") in ("missing", "unverified", "fail", "failed")
+    return _problem_finding(anchor) and anchor.get("code") in _ARTIFACT_PROBLEM_CODES
+
+
+def _needs_error_reconciliation(anchor: EvidenceAnchor) -> bool:
+    if anchor.kind == "metric":
+        return anchor.get("passed") is not True and anchor.get("error_mismatch") is True
+    return _problem_finding(anchor) and anchor.get("code") in (
+        "REPORTED_ERROR_MISMATCH", "CORRUPTED_REPORTED_ERROR", "MISSING_REPORTED_ERROR"
+    )
+
+
 def _severity(severity: str) -> Condition:
     return lambda anchors: all(anchor.get("severity") == severity for anchor in anchors)
 
@@ -263,7 +326,7 @@ _TEMPLATES = (
     ExplanationTemplate(
         "metric_evidence_summary", ("evidence",), ("metric",),
         (
-            "For benchmark '{benchmark}', metric '{metric}' (unit: {unit}), "
+            "For benchmark '{benchmark}', metric '{metric}' (unit: '{unit}'), "
             "measured={measured}, analytical={analytical}, recomputed_error={error}, "
             "tolerance={tolerance}; the independent check {check}."
         ),
@@ -406,16 +469,22 @@ _TEMPLATES = (
         "supply_documentation_review", ("human_review",), _ALL_KINDS,
         "Supply the missing documentation and rerun verification.",
         multiple=True,
+        condition=lambda anchors: all(_needs_documentation(a) for a in anchors),
+        applicability="Only recorded missing documentation or evidence.",
     ),
     ExplanationTemplate(
         "reconcile_error_review", ("human_review",), ("metric", "finding"),
         "Reconcile the reported error with the recomputed error.",
         multiple=True,
+        condition=lambda anchors: all(_needs_error_reconciliation(a) for a in anchors),
+        applicability="Only metrics or findings with a missing, invalid, or mismatched reported error.",
     ),
     ExplanationTemplate(
         "restore_artifact_review", ("human_review",), ("artifact", "finding"),
         "Restore the original artifact and verify its hash again.",
         multiple=True,
+        condition=lambda anchors: all(_needs_artifact_restore(a) for a in anchors),
+        applicability="Only missing, unverified, or failed artifacts and their related findings.",
     ),
     ExplanationTemplate(
         "no_design_recommendation_notice", ("caveats", "human_review"), ("verdict",),
@@ -527,12 +596,20 @@ def render_template_claim(
     template = _approved(template_id)
     refs = tuple(evidence_refs)
     anchors = _bind(template, section, refs, catalog)
-    slots = {
-        key: "".join(ch if ch.isprintable() else " " for ch in value)
-        for key, value in template.extract_slots(anchors).items()
-    }
+    slots = safe_template_slots(template.extract_slots(anchors), anchors, catalog)
     text = template.pattern.format_map(slots)
     assertions = _assertions(anchors[0]) if include_assertions and len(anchors) == 1 else ()
+    assertions = tuple(
+        a for a in assertions
+        if not (
+            isinstance(a.value, str)
+            and (
+                identifier_unsafe(a.value)
+                or has_unsafe_characters(a.value)
+                or a.value in unsafe_identifiers(catalog)
+            )
+        )
+    )
     return neutralize_claim(
         ExplanationClaim(section, text, refs, assertions, template_id=template_id), catalog
     )
@@ -562,6 +639,23 @@ def check_template_claim(
             )
         ]
     return []
+
+
+def compact_template_selections(
+    catalog: tuple[EvidenceAnchor, ...],
+) -> dict[str, list[str]]:
+    """Map each approved template to the single evidence anchors on which it applies."""
+    selections: dict[str, list[str]] = {}
+    for template in APPROVED_TEMPLATES.values():
+        refs = [
+            anchor.anchor_id
+            for anchor in catalog
+            if anchor.kind in template.required_anchor_kinds
+            and template.condition((anchor,))
+        ]
+        if refs:
+            selections[template.template_id] = refs
+    return selections
 
 
 def available_template_claims(

@@ -6,6 +6,7 @@ from dataclasses import replace
 import re
 from typing import Any
 
+from .explanation_limits import MAX_CLAIM_TEXT_CHARS
 from .explanation_models import (
     AXES,
     EvidenceAnchor,
@@ -18,6 +19,7 @@ from .explanation_models import (
     report_fingerprint,
     required_caveats,
 )
+from .explanation_recorded import safe_anchor_statement
 from .explanation_safety import check_explanation_safety
 from .explanation_templates import (
     TemplateBindingError,
@@ -66,8 +68,10 @@ def _remove_canonical(
     claim: ExplanationClaim,
     cited: list[EvidenceAnchor],
     caveats: tuple[ExplanationClaim, ...],
+    catalog: tuple[EvidenceAnchor, ...],
 ) -> str:
     pieces = [anchor.statement for anchor in cited]
+    pieces.extend(safe_anchor_statement(anchor, catalog) for anchor in cited)
     pieces.extend(
         caveat.text
         for caveat in caveats
@@ -104,7 +108,7 @@ def _check_claim(
     # Check the full text: quoting recorded evidence must not legitimize an
     # injected instruction, an engineering approval, or a design recommendation.
     violations.extend(check_explanation_safety(claim.text, index))
-    remaining = _remove_canonical(claim, cited, caveats)
+    remaining = _remove_canonical(claim, cited, caveats, catalog)
     if not remaining:
         return violations
 
@@ -156,6 +160,89 @@ def _reverses_canonical(text: str) -> bool:
     )
 
 
+DESCRIPTIVE_TEMPLATES = {
+    "finding": frozenset({"finding_summary", "contradiction_audit", "missing_evidence_audit"}),
+    "metric": frozenset({"metric_evidence_summary"}),
+    "assessment": frozenset({"assessment_axis_status"}),
+}
+
+
+def required_descriptive_coverage(
+    catalog: tuple[EvidenceAnchor, ...],
+) -> list[dict[str, Any]]:
+    """List evidence that must be described, rather than merely cited, by an explanation."""
+    required: list[dict[str, Any]] = []
+    for anchor in catalog:
+        finding = anchor.kind == "finding" and anchor.get("severity") in ("failed", "missing")
+        metric = anchor.kind == "metric" and anchor.get("passed") is not True
+        axis = anchor.kind == "assessment" and anchor.get("axis") in AXES
+        if finding or metric or axis:
+            primary = {
+                "finding": "finding_summary",
+                "metric": "metric_evidence_summary",
+                "assessment": "assessment_axis_status",
+            }[anchor.kind]
+            required.append({"evidence_ref": anchor.anchor_id, "template_id": primary})
+    return required
+
+
+def _check_descriptive_coverage(
+    claims: tuple[ExplanationClaim, ...], catalog: tuple[EvidenceAnchor, ...]
+) -> list[GroundingViolation]:
+    described: set[tuple[str, str]] = set()
+    for claim in claims:
+        for kind, templates in DESCRIPTIVE_TEMPLATES.items():
+            if claim.template_id in templates:
+                described.update((kind, ref) for ref in claim.evidence_refs)
+    by_id = {anchor.anchor_id: anchor for anchor in catalog}
+    violations: list[GroundingViolation] = []
+    for item in required_descriptive_coverage(catalog):
+        ref = item["evidence_ref"]
+        anchor = by_id[ref]
+        if (anchor.kind, ref) in described:
+            continue
+        if anchor.kind == "finding":
+            code = "OMITTED_FINDING"
+            message = (
+                f"Explanation omits a descriptive claim for recorded "
+                f"{anchor.get('severity')} finding '{ref}'."
+            )
+        elif anchor.kind == "metric":
+            code = "OMITTED_FAILED_METRIC"
+            message = f"Explanation omits a descriptive claim for failed metric '{ref}'."
+        else:
+            code = "MISSING_REQUIRED_EVIDENCE"
+            message = f"Explanation does not describe '{ref}' with an assessment template."
+        violations.append(GroundingViolation(code, message))
+    return violations
+
+
+def _check_duplicates(claims: tuple[ExplanationClaim, ...]) -> list[GroundingViolation]:
+    seen: set[tuple[Any, ...]] = set()
+    violations: list[GroundingViolation] = []
+    for index, claim in enumerate(claims):
+        refs = tuple(sorted(claim.evidence_refs))
+        key = (claim.template_id, claim.section, refs, claim.text)
+        if key in seen:
+            violations.append(
+                GroundingViolation(
+                    "DUPLICATE_CLAIM",
+                    "Explanation repeats a claim for the same section and evidence.",
+                    index,
+                )
+            )
+        seen.add(key)
+        if len(claim.text) > MAX_CLAIM_TEXT_CHARS:
+            violations.append(
+                GroundingViolation(
+                    "EXPLANATION_LIMIT_EXCEEDED",
+                    f"Claim text exceeds the limit of {MAX_CLAIM_TEXT_CHARS} characters.",
+                    index,
+                )
+            )
+    return violations
+
+
 def _check_coverage(
     explanation: GroundedExplanation,
     catalog: tuple[EvidenceAnchor, ...],
@@ -176,15 +263,7 @@ def _check_coverage(
                 "MISSING_REQUIRED_SECTION", "Executive summary must cite the overall verdict."
             )
         )
-    for anchor in catalog:
-        problem = anchor.kind == "finding" and anchor.get("severity") in ("failed", "missing")
-        if problem and anchor.anchor_id not in cited:
-            violations.append(
-                GroundingViolation(
-                    "OMITTED_FINDING",
-                    f"Explanation omits recorded {anchor.get('severity')} finding '{anchor.anchor_id}'.",
-                )
-            )
+    violations.extend(_check_descriptive_coverage(claims, catalog))
     for caveat in caveats:
         present = any(
             claim.section == caveat.section
@@ -222,6 +301,7 @@ def materialize_template_claims(
                     claim.template_id, claim.section, claim.evidence_refs, catalog
                 )
             except TemplateBindingError:
+                # Leave the claim unresolved so validation reports the binding error.
                 pass
             else:
                 claim = replace(claim, text=rendered.text)
@@ -235,8 +315,12 @@ def validate_explanation_grounding(
     """Independently validate any provider's explanation against the authoritative report."""
     try:
         normalized, violations = normalize_explanation(explanation)
+        if any(v.code == "EXPLANATION_LIMIT_EXCEEDED" for v in violations):
+            return GroundingValidation(grounded=False, violations=tuple(dict.fromkeys(violations)))
         if normalized is not None:
             normalized = materialize_template_claims(report, normalized)
+            duplicates = _check_duplicates(normalized.claims)
+            violations.extend(duplicates)
             catalog = extract_evidence_catalog(report)
             caveats = required_caveats(report)
             violations.extend(_check_header(report, normalized))
