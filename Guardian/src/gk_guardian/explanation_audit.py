@@ -11,7 +11,13 @@ from .explanation_models import (
     VerificationReport,
     extract_evidence_catalog,
 )
-from .explanation_safety import anchor_is_unsafe, neutralize_claim, scan_report
+from .explanation_recorded import (
+    RECORDED_WITHHELD,
+    anchor_recorded_unsafe,
+    identifier_unsafe,
+    safe_anchor_statement,
+)
+from .explanation_safety import scan_report
 
 AUDIT_GROUPS = (
     ("missing_evidence", "Missing Documentation and Evidence"),
@@ -84,11 +90,12 @@ class ClaimCitation:
 def findings_for(
     refs: tuple[str, ...], by_id: dict[str, EvidenceAnchor]
 ) -> tuple[tuple[str, str], ...]:
-    return tuple(
-        (ref, str(by_id[ref].get("code")))
-        for ref in refs
-        if ref in by_id and by_id[ref].kind == "finding"
-    )
+    result = []
+    for ref in refs:
+        if ref in by_id and by_id[ref].kind == "finding":
+            code = str(by_id[ref].get("code"))
+            result.append((ref, RECORDED_WITHHELD if identifier_unsafe(code) else code))
+    return tuple(result)
 
 
 def build_claim_citations(
@@ -108,13 +115,10 @@ def _entry(
     next_step: str,
     prefix: str = "",
 ) -> AuditEntry:
-    claim = neutralize_claim(
-        ExplanationClaim("findings", anchor.statement, (anchor.anchor_id,)), catalog
-    )
     by_id = {anchor.anchor_id: anchor}
     return AuditEntry(
         group,
-        prefix + claim.text,
+        prefix + safe_anchor_statement(anchor, catalog),
         (anchor.anchor_id,),
         findings_for((anchor.anchor_id,), by_id),
         next_step,
@@ -209,7 +213,7 @@ def build_audit_entries(report: VerificationReport) -> tuple[AuditEntry, ...]:
     for anchor in catalog:
         if anchor.kind == "finding" and anchor.get("severity") != "passed":
             entries.append(_entry("human_review", anchor, catalog, _REVIEW))
-        if anchor_is_unsafe(anchor):
+        if anchor_recorded_unsafe(anchor):
             entries.append(
                 AuditEntry(
                     "human_review",
@@ -220,7 +224,7 @@ def build_audit_entries(report: VerificationReport) -> tuple[AuditEntry, ...]:
                     "Inspect the original evidence and route it to a qualified human engineer for review.",
                 )
             )
-    if scan_report(report) and not any(anchor_is_unsafe(anchor) for anchor in catalog):
+    if scan_report(report) and not any(anchor_recorded_unsafe(anchor) for anchor in catalog):
         entries.append(
             AuditEntry(
                 "human_review",

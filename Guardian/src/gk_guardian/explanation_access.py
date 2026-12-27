@@ -10,7 +10,20 @@ from .explanation_models import (
     VerificationReport,
     json_safe,
 )
-from .explanation_safety import WITHHELD, ExternalAIConfig, detect_prompt_injection
+from .explanation_recorded import (
+    clean_slot,
+    has_unsafe_characters,
+    recorded_text_unsafe,
+    replace_identifiers,
+    sanitize_recorded_message,
+    unsafe_identifiers,
+)
+from .explanation_safety import (
+    MAX_SAFETY_TEXT_CHARS,
+    WITHHELD,
+    ExternalAIConfig,
+    detect_prompt_injection,
+)
 
 _ABSENT = object()
 _REDACTED = "[REDACTED]"
@@ -93,18 +106,40 @@ def redact_report(report: VerificationReport) -> dict[str, Any]:
     return data
 
 
-def neutralize_prompt_data(value: Any) -> Any:
-    """Withhold recognized prompt-injection text from exported prompt data."""
+def _prompt_string(value: str, identifiers: tuple[str, ...]) -> str:
+    if len(value) > MAX_SAFETY_TEXT_CHARS:
+        return WITHHELD
+    if detect_prompt_injection(value):
+        return WITHHELD
+    replaced = replace_identifiers(value, identifiers)
+    if has_unsafe_characters(replaced, allow_whitespace=True):
+        return WITHHELD
+    cleaned = clean_slot(replaced)
+    if recorded_text_unsafe(replaced) or recorded_text_unsafe(cleaned):
+        replaced = sanitize_recorded_message(replaced, identifiers)
+        if replaced == WITHHELD:
+            return WITHHELD
+    return replaced
+
+
+def _sanitize_prompt(value: Any, identifiers: tuple[str, ...]) -> Any:
     if isinstance(value, str):
-        return WITHHELD if detect_prompt_injection(value) else value
+        return _prompt_string(value, identifiers)
     if isinstance(value, dict):
         result: dict[str, Any] = {}
         for i, (key, item) in enumerate(value.items()):
             name = str(key)
-            if detect_prompt_injection(name):
+            if detect_prompt_injection(name) or recorded_text_unsafe(name):
                 name = f"[withheld key {i}]"
-            result[name] = neutralize_prompt_data(item)
+            result[name] = _sanitize_prompt(item, identifiers)
         return result
-    if isinstance(value, list):
-        return [neutralize_prompt_data(item) for item in value]
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_prompt(item, identifiers) for item in value]
     return value
+
+
+def neutralize_prompt_data(
+    value: Any, catalog: tuple[EvidenceAnchor, ...] = ()
+) -> Any:
+    """Withhold unsafe recorded data from exported prompts, preserving other evidence."""
+    return _sanitize_prompt(value, unsafe_identifiers(catalog))

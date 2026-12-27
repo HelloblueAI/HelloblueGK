@@ -45,6 +45,7 @@ from gk_guardian.explanation_templates import (
     APPROVED_TEMPLATES,
     TEMPLATE_CATALOG_VERSION,
     TemplateBindingError,
+    export_template_catalog,
     render_template_claim,
 )
 from gk_guardian.grounding import validate_explanation_grounding
@@ -94,8 +95,17 @@ class HardeningCase(existing.ExplanationTestCase):
         return self.rejected(selected, provider, code)
 
     def allow(self, claim: Any, report: Any = None) -> GroundedExplanation:
-        provider, selected = self.submit(claim, report)
-        return self.grounded(selected, provider)
+        selected = self.good if report is None else report
+
+        def change(e: GroundedExplanation) -> GroundedExplanation:
+            remaining = tuple(
+                c for c in e.claims
+                if (c.template_id, c.section, c.evidence_refs)
+                != (claim.template_id, claim.section, claim.evidence_refs)
+            )
+            return replace(e, claims=remaining + (claim,))
+
+        return self.grounded(selected, existing.MockProvider(change))
 
     def contradiction(self) -> Any:
         with self.csv.open(encoding="utf-8", newline="") as handle:
@@ -118,7 +128,7 @@ class HardeningCase(existing.ExplanationTestCase):
         return self.verify()
 
     def decode(self, bundle: dict[str, Any]) -> dict[str, Any]:
-        content = bundle["untrusted_data"]["content"]
+        content = bundle["messages"][bundle["untrusted_data"]["message_index"]]["content"]
         self.assertTrue(content.startswith(DATA_BEGIN + chr(10)))
         self.assertTrue(content.endswith(chr(10) + DATA_END))
         self.assertEqual(content.count(DATA_BEGIN), 1)
@@ -403,7 +413,11 @@ class TestLegitimateTemplates(HardeningCase):
 
     def test_catalog_is_finite_versioned_and_covers_sections(self) -> None:
         bundle = build_grounded_prompt_bundle(self.good)
-        catalog = bundle["template_catalog"]
+        catalog = export_template_catalog()
+        self.assertIn(
+            json.dumps(catalog, sort_keys=True, separators=(",", ":")),
+            bundle["messages"][0]["content"],
+        )
         self.assertEqual(catalog["version"], TEMPLATE_CATALOG_VERSION)
         ids = [item["template_id"] for item in catalog["templates"]]
         self.assertEqual(len(ids), len(set(ids)))
@@ -423,7 +437,7 @@ class TestLegitimateTemplates(HardeningCase):
         with self.assertRaises(TypeError):
             APPROVED_TEMPLATES["invented"] = APPROVED_TEMPLATES["verdict_summary"]  # type: ignore[index]
         catalog["templates"].clear()
-        self.assertTrue(build_grounded_prompt_bundle(self.good)["template_catalog"]["templates"])
+        self.assertTrue(export_template_catalog()["templates"])
 
     def test_every_available_template_instance_is_grounded(self) -> None:
         failed = self.contradiction()
@@ -434,10 +448,18 @@ class TestLegitimateTemplates(HardeningCase):
             instances = self.decode(bundle)["available_template_claims"]
             base = self.grounded(report)
             payload = base.to_dict()
-            for item in instances:
-                for section in APPROVED_TEMPLATES[item["template_id"]].allowed_sections:
-                    payload["claims"].append(dict(item, section=section))
-                used.add(item["template_id"])
+            for template_id, refs in instances.items():
+                for ref in refs:
+                    for section in APPROVED_TEMPLATES[template_id].allowed_sections:
+                        payload["claims"] = [
+                            c for c in payload["claims"]
+                            if (c["template_id"], c["section"], c["evidence_refs"])
+                            != (template_id, section, [ref])
+                        ]
+                        payload["claims"].append(
+                            {"template_id": template_id, "section": section, "evidence_refs": [ref]}
+                        )
+                used.add(template_id)
             with self.subTest(verdict=report.verdict):
                 result = validate_explanation_grounding(report, payload)
                 self.assertTrue(result.grounded, result.violations)
@@ -473,9 +495,12 @@ class TestLegitimateTemplates(HardeningCase):
                                 "metric_evidence_summary", "evidence", ("metric:0:0",),
                                 evidence_catalog,
                             )
-                            base["claims"] = [metric.to_dict()] + list(
-                                reversed(base["claims"])
-                            ) + [selected.to_dict()]
+                            remaining = [
+                                c for c in reversed(base["claims"])
+                                if (c["template_id"], c["evidence_refs"])
+                                != (metric.template_id, list(metric.evidence_refs))
+                            ]
+                            base["claims"] = [metric.to_dict()] + remaining + [selected.to_dict()]
                             return json.dumps(base)
 
                     result = explain_verification_report(
@@ -609,20 +634,24 @@ class TestPreservedBoundaries(HardeningCase):
         with mock.patch("socket.socket", side_effect=AssertionError("network access")):
             bundle = build_grounded_prompt_bundle(report)
         decoded = self.decode(bundle)
-        self.assertEqual(decoded["evidence_catalog"], bundle["evidence_catalog"])
+        self.assertNotIn("evidence_catalog", bundle)
+        self.assertEqual(
+            [a["anchor_id"] for a in decoded["evidence_catalog"]],
+            [a.anchor_id for a in extract_evidence_catalog(report)],
+        )
         self.assertTrue(decoded["available_template_claims"])
         self.assertNotIn(injection, json.dumps(bundle))
         self.assertFalse(bundle["external_ai"]["authorized"])
         self.assertFalse(bundle["external_ai"]["transmitted_by_guardian"])
-        schema = bundle["response_schema"]["claims"]
+        schema = decoded["response_schema"]["claims"]
         self.assertIn("template_id", schema["required_fields"])
         self.assertEqual(set(schema["allowed_template_ids"]), set(APPROVED_TEMPLATES))
         system = bundle["messages"][0]["content"]
         self.assertIn("Never write free-form prose", system)
         self.assertIn(TEMPLATE_CATALOG_VERSION, system)
         self.assertIn('"required_anchor_kinds"', system)
-        self.assertEqual(bundle["messages"][1]["content"], bundle["untrusted_data"]["content"])
-        for entry in bundle["template_catalog"]["templates"]:
+        self.assertEqual(bundle["untrusted_data"]["message_index"], 1)
+        for entry in export_template_catalog()["templates"]:
             self.assertLessEqual(
                 {"template_id", "allowed_sections", "required_anchor_kinds"}, set(entry)
             )
@@ -634,8 +663,8 @@ class TestPreservedBoundaries(HardeningCase):
             self.assertNotIn(private, text)
         self.assertNotIn("available_template_claims", self.decode(bundle))
         self.assertEqual(
-            bundle["template_catalog"],
-            build_grounded_prompt_bundle(self.good)["template_catalog"],
+            bundle["messages"][0]["content"],
+            build_grounded_prompt_bundle(self.good)["messages"][0]["content"],
         )
 
     def test_committed_examples_match_cli(self) -> None:

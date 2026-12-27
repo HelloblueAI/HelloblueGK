@@ -92,8 +92,10 @@ entries. It rejects an explanation when:
 - It claims completeness when completeness is `INCOMPLETE` or `UNVERIFIED`,
   or omits the required completeness caveat.
 - It omits or dismisses the human-review requirement.
-- It omits a citation to any failed or missing finding, or uses recognized
-  language to dismiss or override recorded failures or gaps.
+- It omits a descriptive claim for any failed or missing finding, failed metric,
+  or assessment axis, or uses recognized language to dismiss or override recorded
+  failures or gaps.
+- It repeats a claim or exceeds the explanation limits described below.
 
 Required caveats are listed in the prompt bundle under `required_caveats`.
 Each must appear as a separate claim with the specified section, exact text,
@@ -181,8 +183,9 @@ JSON string. All go through the same validator.
    against the same verification report. Display the response only if
    validation succeeds.
 
-The bundle contains the verification report, the evidence catalog, grounding
-rules, required caveats, and a response schema. It does not read environment
+The bundle's system message contains the grounding rules and approved template
+catalog. Its fenced user message contains the evidence catalog, report metadata,
+report fingerprint, required caveats, required coverage, and response schema. It does not read environment
 variables or credentials. Treat report contents as untrusted data when sending
 them to a model, because evidence may contain text that resembles instructions.
 
@@ -252,9 +255,9 @@ The prompt bundle separates trusted instructions from untrusted report data:
   delimiters are JSON-escaped.
 - Recognized injection attempts are listed in `prompt_injection` by location
   and category. The corresponding text is withheld from the exported bundle.
-- The offline explainer replaces recorded statements containing recognized
-  injections, approvals, or design recommendations with a neutral statement
-  that cites the same evidence.
+- The offline explainer replaces individual recorded values containing recognized
+  injections, approvals, unsupported engineering claims, or design recommendations
+  with a neutral placeholder, preserving the rest of the statement.
 - The grounding validator rejects provider claims containing recognized
   injection attempts, including attempts to quote such text from the evidence.
 - Markdown rendering escapes HTML and Markdown control characters.
@@ -325,7 +328,7 @@ the benchmark, or that the component can withstand its intended service conditio
 
 ### Approved template catalog
 
-`explanation_templates.py` defines a finite catalog, currently version `3.2.0`.
+`explanation_templates.py` defines a finite catalog, currently version `3.3.0`.
 Each template specifies:
 
 - a unique `template_id`;
@@ -391,16 +394,90 @@ text that is empty, paraphrased, extended, or otherwise different is rejected.
 The complete response must still contain the report fingerprint, verdict,
 assessment axes, data origin, and all required findings and caveats.
 
-The prompt bundle includes the static `template_catalog`, also included in the
-system message. Unredacted bundles include `available_template_claims` inside
-the fenced untrusted data, listing rendered single-anchor claims for that report.
-Redacted bundles omit those rendered claims; a provider using a redacted bundle
-can return template selections without text.
+The system message includes the static approved template catalog. Unredacted
+bundles include `available_template_claims` inside the fenced untrusted data,
+mapping each template ID to the evidence anchor IDs for which it is available.
+Redacted bundles omit that mapping but retain `required_coverage` and
+`required_caveats`; a provider using a redacted bundle can return template
+selections without text.
 
 This is an intentional migration from Phase 3.1: providers that previously
 returned claims without `template_id` must now select approved templates.
 Default verification output, external AI authorization, and output overwrite
 guards are unchanged.
+
+## Recorded-Data Safety, Coverage, and Compact Prompts
+
+### Recorded data
+
+Recorded identifiers, including benchmark and metric names, units, solver
+versions, artifact paths and roles, and provenance values, are rendered as
+bounded data labels. Quotes and backslashes inside identifiers are escaped.
+Identifiers longer than 256 characters are withheld. Recorded messages are
+limited to 2,048 characters.
+
+Guardian checks recorded values before and after cleaning non-printable
+characters. The checks recognize instructions, engineering decisions,
+unsupported claims of physical testing or independent review, service and
+qualification conclusions, and common obfuscations such as invisible characters
+and look-alike letters. Only the unsafe value is replaced with
+`[recorded identifier withheld — see audit report]`; finding codes, severity,
+and numerical details remain. Conventional labels such as `add_load`, `add_beam`,
+and `approval_status` are preserved.
+
+The same checks apply to exported prompt data, provider assertions, and provider
+names. Provider assertions containing NUL, bidirectional controls, other
+invisible characters, or lone surrogates are rejected; generated assertions omit
+such recorded values. Provider names are limited to 128 characters.
+
+When rounding to four decimal places would hide the difference between a
+recomputed error and its tolerance, the metric description uses additional
+decimal precision.
+
+### Coverage and limits
+
+An explanation must use a descriptive template for every failed and missing
+finding, every failed metric, and each of the three assessment axes. Generic
+human-review actions do not satisfy this coverage. Actions that request missing
+documentation, restoration of an artifact, or reconciliation of reported and
+recomputed errors are accepted only when the cited evidence records the
+corresponding problem.
+
+Duplicate claims are rejected with `DUPLICATE_CLAIM`, including claims whose
+text Guardian fills in and claims that cite the same evidence in a different
+order. The following limits apply; exceeding them rejects the explanation with
+`EXPLANATION_LIMIT_EXCEEDED`.
+
+| Explanation element | Limit |
+| --- | --- |
+| Claims per explanation | 1,000 |
+| Assertions per claim | 16 |
+| Characters per claim text | 8,192 |
+| Evidence references per claim | 1,000 |
+| Characters per assertion field or string value | 2,048 |
+| Characters in a serialized explanation | 2,097,152 |
+
+### Compact prompt bundle
+
+Bundle version `2.0.0` stores report-derived data only in the fenced user
+message, `messages[1]`. `untrusted_data.message_index` identifies that message.
+The decoded JSON contains:
+
+- `report_sha256` and `response_schema`, including the limits above;
+- `required_caveats`, the caveat selections that must be included;
+- `required_coverage`, the evidence that needs descriptive claims;
+- `report_metadata` and `evidence_catalog`, with each evidence anchor exported once;
+- `available_template_claims`, omitted from redacted bundles.
+
+Previously, the bundle also repeated these data in top-level fields and included
+fully rendered template claims. Integrations that read those top-level fields
+must now decode the fenced user message. Providers should omit `text` and return
+structured template selections.
+
+The serialized bundle is limited to 262,144 bytes (256 KiB). If a report produces
+a larger bundle, Guardian raises `PromptBundleSizeError` with
+`PROMPT_BUNDLE_TOO_LARGE`; the CLI reports the error and does not write a partial
+bundle.
 
 ## Limitations
 

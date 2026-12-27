@@ -6,6 +6,7 @@ import re
 from typing import Any, Iterator
 
 from .explanation_models import EvidenceAnchor, ExplanationClaim, FrozenFacts, GroundingViolation
+from .explanation_recorded import has_unsafe_characters, identifier_unsafe, recorded_text_unsafe
 
 NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
 _NUM_RE = re.compile(
@@ -449,6 +450,18 @@ def _same(field: str, expected: Any, actual: Any) -> bool:
     return type(expected) is type(actual) and expected == actual
 
 
+def _unsafe_assertion(field: str, value: Any) -> str:
+    if has_unsafe_characters(field) or (
+        isinstance(value, str) and has_unsafe_characters(value)
+    ):
+        return "Assertion contains control, invisible, or invalid Unicode characters."
+    if recorded_text_unsafe(field):
+        return "Assertion field contains unsafe or unsupported recorded wording."
+    if isinstance(value, str) and identifier_unsafe(value):
+        return "Assertion value contains unsafe or unsupported recorded wording."
+    return ""
+
+
 def check_assertions(
     claim: ExplanationClaim,
     cited: list[EvidenceAnchor],
@@ -468,6 +481,16 @@ def check_assertions(
     }
     for assertion in claim.assertions:
         field = _FIELD_ALIASES.get(assertion.field, assertion.field)
+        unsafe = _unsafe_assertion(assertion.field, assertion.value)
+        if (
+            not unsafe
+            and isinstance(assertion.value, str)
+            and any(assertion.value in anchor.contextual_unsafe for anchor in catalog[:1])
+        ):
+            unsafe = "Assertion value contradicts the deterministic verification report."
+        if unsafe:
+            violations.append(GroundingViolation("UNSAFE_ASSERTION", unsafe, index))
+            continue
         if field not in _ASSERTABLE:
             violations.append(
                 GroundingViolation("MALFORMED_ASSERTION", "Claim contains an unsupported assertion field.", index)

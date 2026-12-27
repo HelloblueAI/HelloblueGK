@@ -7,6 +7,14 @@ import json
 import math
 from typing import Any
 
+from .explanation_limits import (
+    MAX_ASSERTIONS_PER_CLAIM,
+    MAX_ASSERTION_TEXT_CHARS,
+    MAX_CLAIM_TEXT_CHARS,
+    MAX_EVIDENCE_REFS_PER_CLAIM,
+    MAX_EXPLANATION_CLAIMS,
+    MAX_EXPLANATION_JSON_CHARS,
+)
 from .explanation_models import (
     ClaimAssertion,
     ExplanationClaim,
@@ -45,6 +53,10 @@ def _reject_constant(value: str) -> Any:
 
 
 def _payload(value: Any) -> dict[str, Any]:
+    if type(value) is str and len(value) > MAX_EXPLANATION_JSON_CHARS:
+        raise ExplanationLimitError(
+            f"Explanation JSON exceeds the limit of {MAX_EXPLANATION_JSON_CHARS} characters."
+        )
     if type(value) is str:
         value = json.loads(
             value, object_pairs_hook=_unique_object, parse_constant=_reject_constant
@@ -56,6 +68,10 @@ def _payload(value: Any) -> dict[str, Any]:
     raise ValueError("explanation must be a GroundedExplanation, JSON object, or JSON string")
 
 
+class ExplanationLimitError(ValueError):
+    """An explanation exceeds a documented size limit."""
+
+
 def _assertion(value: Any) -> ClaimAssertion:
     if type(value) is ClaimAssertion:
         field, item = value.field, value.value
@@ -65,6 +81,16 @@ def _assertion(value: Any) -> ClaimAssertion:
         raise ValueError("assertion must contain exactly field and value")
     if not is_text(field):
         raise ValueError("assertion field must be a non-empty string")
+    if len(field) > MAX_ASSERTION_TEXT_CHARS or (
+        type(item) is str and len(item) > MAX_ASSERTION_TEXT_CHARS
+    ):
+        raise ExplanationLimitError(
+            f"Assertion text exceeds the limit of {MAX_ASSERTION_TEXT_CHARS} characters."
+        )
+    if not all(ch.isprintable() for ch in field) or (
+        type(item) is str and not all(ch.isprintable() for ch in item)
+    ):
+        raise ValueError("assertion contains control, invisible, or invalid Unicode characters")
     if item is not None and type(item) not in (str, int, float, bool):
         raise ValueError("assertion value must be a JSON scalar")
     if type(item) is float and not math.isfinite(item):
@@ -92,9 +118,23 @@ def _claim_mapping(value: Any) -> dict[str, Any]:
     return value
 
 
+def _check_claim_limits(data: dict[str, Any]) -> None:
+    checks = (
+        ("text", str, MAX_CLAIM_TEXT_CHARS),
+        ("assertions", (list, tuple), MAX_ASSERTIONS_PER_CLAIM),
+        ("evidence_refs", (list, tuple), MAX_EVIDENCE_REFS_PER_CLAIM),
+        ("template_id", str, 128),
+    )
+    for name, kinds, limit in checks:
+        item = data.get(name)
+        if isinstance(item, kinds) and len(item) > limit:
+            raise ExplanationLimitError(f"Claim {name} exceeds the limit of {limit}.")
+
+
 def _parse_claim(value: Any, index: int, violations: list[GroundingViolation]) -> ExplanationClaim | None:
     try:
         data = _claim_mapping(value)
+        _check_claim_limits(data)
         section = data["section"]
         if not is_text(section) or section not in SECTIONS:
             raise ValueError("claim section is invalid")
@@ -140,6 +180,9 @@ def _parse_claim(value: Any, index: int, violations: list[GroundingViolation]) -
             tuple(_assertion(a) for a in assertions),
             template_id=template_id,
         )
+    except ExplanationLimitError as exc:
+        violations.append(GroundingViolation("EXPLANATION_LIMIT_EXCEEDED", str(exc), index))
+        return None
     except (ValueError, TypeError, AttributeError) as exc:
         violations.append(GroundingViolation("MALFORMED_CLAIM", str(exc), index))
         return None
@@ -152,6 +195,8 @@ def normalize_explanation(
     violations: list[GroundingViolation] = []
     try:
         data = _payload(value)
+    except ExplanationLimitError as exc:
+        return None, [GroundingViolation("EXPLANATION_LIMIT_EXCEEDED", str(exc))]
     except (ValueError, TypeError, RecursionError):
         return None, [
             GroundingViolation("MALFORMED_EXPLANATION", "Explanation is not a valid structured payload.")
@@ -173,6 +218,13 @@ def normalize_explanation(
                 GroundingViolation("MALFORMED_FIELD", f"Field '{name}' must be a non-empty string.")
             )
     claims = data.get("claims")
+    if type(claims) in (list, tuple) and len(claims) > MAX_EXPLANATION_CLAIMS:
+        return None, [
+            GroundingViolation(
+                "EXPLANATION_LIMIT_EXCEEDED",
+                f"Explanation exceeds the limit of {MAX_EXPLANATION_CLAIMS} claims.",
+            )
+        ]
     parsed: list[ExplanationClaim] = []
     if type(claims) not in (list, tuple) or not claims:
         violations.append(

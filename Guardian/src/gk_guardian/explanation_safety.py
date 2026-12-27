@@ -10,6 +10,8 @@ import unicodedata
 from typing import Any, Iterator
 
 from .explanation_models import (
+    HUMAN_REVIEW_CAVEAT,
+    SIMULATED_CAVEAT,
     EvidenceAnchor,
     ExplanationClaim,
     GroundingViolation,
@@ -217,6 +219,19 @@ def _has_decision(patterns: tuple[str, ...], text: str) -> bool:
     return False
 
 
+# Exact, conventional identifier labels that name data rather than prescribe a decision.
+_BENIGN_IDENTIFIER_LABEL = re.compile(
+    r"(?<![\w])(?:(?:add|remove)_(?:load|loads|beam|beams|support|supports|mesh|material|"
+    r"constraint|constraints|node|nodes|element|elements|force|forces)(?:_[0-9]+)?|"
+    r"(?:approval|certification)_(?:status|state|flag|field|record|date|id|pending|required|history)"
+    r"(?:_(?:beam|beams|load|loads|case|metric|value|code|[0-9]+))*)(?![\w])"
+)
+
+
+def mask_benign_identifier_labels(text: str) -> str:
+    return _BENIGN_IDENTIFIER_LABEL.sub("recorded_label", text)
+
+
 def check_explanation_safety(text: str, index: int) -> list[GroundingViolation]:
     """Reject injected instructions, engineering approvals, and design recommendations."""
     if _too_long(text):
@@ -227,6 +242,7 @@ def check_explanation_safety(text: str, index: int) -> list[GroundingViolation]:
                 index,
             )
         ]
+    text = mask_benign_identifier_labels(text)
     violations: list[GroundingViolation] = []
     if detect_prompt_injection(text):
         violations.append(
@@ -259,28 +275,48 @@ def unsafe_text(text: str) -> bool:
     return bool(check_explanation_safety(text, 0))
 
 
+_FIXED_EXPLANATION_TEXT = frozenset({
+    SIMULATED_CAVEAT,
+    HUMAN_REVIEW_CAVEAT,
+    (
+        "The evidence combines simulated and physical data; simulated results do not "
+        + "constitute physical or experimental validation."
+    ),
+    (
+        "The data origin is unknown or contradictory; physical or experimental "
+        + "validation has not been established."
+    ),
+})
+
+
 def neutralize_claim(claim: ExplanationClaim, catalog: tuple[EvidenceAnchor, ...]) -> ExplanationClaim:
-    """Replace unsafe recorded wording with a cited, neutral audit statement."""
+    """Neutralize unsafe recorded data while preserving the cited finding and its details."""
+    # Local import avoids a cycle: recorded-data checks reuse the base safety detector.
+    from .explanation_recorded import (
+        identifier_unsafe,
+        recorded_text_unsafe,
+        safe_anchor_statement,
+    )
+
     by_id = {anchor.anchor_id: anchor for anchor in catalog}
     assertions = tuple(
         assertion
         for assertion in claim.assertions
-        if not (isinstance(assertion.value, str) and unsafe_text(assertion.value))
+        if not (isinstance(assertion.value, str) and identifier_unsafe(assertion.value))
     )
     text = claim.text
-    if unsafe_text(text):
-        cited = [by_id[ref] for ref in claim.evidence_refs if ref in by_id]
-        codes = [
-            str(anchor.get("code"))
-            for anchor in cited
-            if anchor.kind == "finding" and not unsafe_text(str(anchor.get("code")))
-        ]
-        label = (" for finding " + ", ".join(dict.fromkeys(codes))) if codes else ""
-        text = (
-            f"Recorded evidence{label} contains text that was withheld from this explanation "
-            "because it resembles an instruction or an engineering decision. "
-            "Route the original evidence to a qualified human engineer for review."
+    if text in _FIXED_EXPLANATION_TEXT:
+        if assertions == claim.assertions:
+            return claim
+        return ExplanationClaim(
+            claim.section, text, claim.evidence_refs, assertions, template_id=claim.template_id
         )
+    if recorded_text_unsafe(text) or len(text) > MAX_SAFETY_TEXT_CHARS:
+        cited = [by_id[ref] for ref in claim.evidence_refs if ref in by_id]
+        if cited:
+            text = " ".join(safe_anchor_statement(anchor, catalog) for anchor in cited)
+        if not cited or recorded_text_unsafe(text):
+            text = WITHHELD
     if text == claim.text and assertions == claim.assertions:
         return claim
     return ExplanationClaim(

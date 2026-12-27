@@ -173,6 +173,20 @@ must migrate to this structured format.
 See [explanation documentation](docs/AI_EXPLANATIONS.md#phase-32--evidence-grounding-hardening)
 for the template workflow and its limitations.
 
+## Recorded-Data Safety and Compact Explanation Prompts
+
+Explanations render recorded identifiers as escaped, bounded labels and withhold
+only the individual values that contain recognized instructions or unsupported
+engineering claims. Finding codes, severity, and numerical details are preserved.
+Every failed or missing finding, failed metric, and assessment axis must be
+described with a descriptive template. Duplicate claims and explanations that
+exceed documented limits are rejected.
+
+Prompt bundles export each piece of evidence once. The fenced user message
+includes the report fingerprint, response schema, required caveats, and required
+coverage. A bundle larger than 256 KiB is rejected with an explicit error.
+See [explanation documentation](docs/AI_EXPLANATIONS.md#recorded-data-safety-coverage-and-compact-prompts).
+
 ## Running Tests
 
 ```bash
