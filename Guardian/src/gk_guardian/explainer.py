@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import copy
-import html
 import json
 from typing import Any, Protocol, runtime_checkable
 
+from .output_safety import escape_markdown
 from .explanation_access import (
     declared_transmission,
     neutralize_prompt_data,
@@ -526,14 +526,7 @@ def render_explanation_json(result: ExplanationResult) -> str:
 
 
 def _md(text: str) -> str:
-    escaped = html.escape(text, quote=False)
-    for code in (92, 96, 42, 95, 91, 93, 124, 35, 33, 126):
-        char = chr(code)
-        escaped = escaped.replace(char, chr(92) + char)
-    return "".join(
-        " " if ch in "\r\n\u2028\u2029\x85\v\f" or not ch.isprintable() else ch
-        for ch in escaped
-    )
+    return escape_markdown(text)
 
 
 def _md_citations(

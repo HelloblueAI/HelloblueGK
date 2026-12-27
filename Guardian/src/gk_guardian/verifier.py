@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import asdict, replace
-import json
+from functools import wraps
 from pathlib import Path
+import stat
 from typing import Any
 
 from .acceptance import UNVERSIONED_POLICY, canonical_policy_sha256, top_level_criteria_findings
@@ -13,6 +14,21 @@ from .adapters import normalize_input
 from .assessment import apply_optional_provenance, assess, assess_rejected_input
 from .csv_adapter import ExternalInputError, load_metadata, parse_csv_report
 from .csv_binding import check_csv_binding
+from .io_safety import (
+    MAX_REPORT_BYTES,
+    canonical_relative_path,
+    InputSafetyError,
+    parse_json,
+    read_regular_file,
+    validate_filesystem_path,
+    validate_structure,
+)
+from .verification_safety import (
+    check_evidence_limits,
+    contains_nonfinite,
+    report_content_problem,
+    safe_source_path,
+)
 from .checks import (
     classify_evidence,
     verify_artifacts,
@@ -132,7 +148,22 @@ def _coerce_policy(
     if policy is None:
         return None
     if isinstance(policy, EvidencePolicy):
+        invalid = [
+            path for path in policy.required_artifact_paths
+            if canonical_relative_path(path) is None
+        ]
+        if invalid:
+            return replace(
+                policy,
+                parse_errors=policy.parse_errors + (
+                    "Policy field 'required_artifact_paths' contains unsafe or non-canonical paths.",
+                ),
+            )
         return policy
+    try:
+        validate_structure(policy, allow_nonfinite=True)
+    except InputSafetyError as exc:
+        return EvidencePolicy(parse_errors=(f"Policy input is invalid: {exc}",))
     return parse_evidence_policy(policy)
 
 
@@ -152,6 +183,50 @@ def verify_report_data(
     )
 
 
+_INPUT_ERRORS = (OSError, ValueError, OverflowError, RecursionError, TypeError)
+
+
+def _failure_for_exception(
+    exc: BaseException,
+    source_path: str | None,
+    policy: EvidencePolicy | Mapping[str, Any] | None,
+) -> GuardianReport:
+    code = exc.code if isinstance(exc, InputSafetyError) else "CORRUPTED_INPUT"
+    try:
+        resolved = _coerce_policy(policy)
+    except _INPUT_ERRORS:
+        resolved = EvidencePolicy(parse_errors=("Policy could not be processed safely.",))
+    message = f"Input could not be verified safely: {type(exc).__name__}: {exc}"
+    return _corrupted_report(
+        safe_source_path(message) or "Input could not be verified safely.",
+        source_path=safe_source_path(source_path),
+        code=code,
+        policy=resolved,
+    )
+
+
+def _guard_data(fn: Any) -> Any:
+    @wraps(fn)
+    def wrapped(payload: Any, **kwargs: Any) -> GuardianReport:
+        source = kwargs.get("source_path")
+        policy = kwargs.get("policy")
+        try:
+            if isinstance(payload, Mapping):
+                validate_structure(payload, allow_nonfinite=True)
+            report = fn(payload, **kwargs)
+            problem = report_content_problem(report.to_dict())
+            if problem is None and isinstance(payload, Mapping) and contains_nonfinite(payload):
+                if report.verdict != VERDICT_FAILED:
+                    problem = "Input contains a non-finite number."
+            if problem is not None:
+                return _failure_for_exception(InputSafetyError(problem, "NONFINITE_OR_INVALID_DATA"), source, policy)
+            return report
+        except _INPUT_ERRORS as exc:
+            return _failure_for_exception(exc, source, policy)
+    return wrapped
+
+
+@_guard_data
 def _verify_report_data(
     payload: Any,
     *,
@@ -169,6 +244,7 @@ def _verify_report_data(
         )
 
     normalized = normalize_input(payload, source_path=source_path)
+    check_evidence_limits(normalized)
 
     all_findings: list[Finding] = []
     for issue in normalized.structural_issues:
@@ -285,6 +361,9 @@ def _verify_report_data(
         normalized,
         artifacts_dir=artifacts_dir,
         require_complete_directory_coverage=require_complete_dir,
+        require_full_artifacts_scan=bool(
+            resolved_policy is not None and resolved_policy.require_full_artifacts_scan
+        ),
     )
     all_findings.extend(art_findings)
 
@@ -378,9 +457,9 @@ def _verify_csv_file(
     metadata_path: str | Path | None,
 ) -> GuardianReport:
     try:
-        content = path.read_bytes()
+        content = read_regular_file(path, limit=MAX_REPORT_BYTES)
         text = content.decode("utf-8-sig")
-    except (OSError, UnicodeDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         return _corrupted_report(
             f"Failed to read CSV report '{source_path}': {exc}",
             source_path=source_path,
@@ -417,6 +496,33 @@ def verify_report_file(
     policy_path: str | Path | None = None,
     metadata_path: str | Path | None = None,
 ) -> GuardianReport:
+    """Read and verify a JSON or CSV report file, returning structured failures for unsafe input."""
+    try:
+        return _verify_report_file(
+            report_path,
+            artifacts_dir=artifacts_dir,
+            policy=policy,
+            policy_path=policy_path,
+            metadata_path=metadata_path,
+        )
+    except _INPUT_ERRORS as exc:
+        effective = policy
+        if effective is None and policy_path is not None:
+            try:
+                effective = load_evidence_policy(policy_path)
+            except _INPUT_ERRORS:
+                effective = EvidencePolicy(parse_errors=("Policy could not be processed safely.",))
+        return _failure_for_exception(exc, str(report_path), effective)
+
+
+def _verify_report_file(
+    report_path: str | Path,
+    *,
+    artifacts_dir: str | Path | None = None,
+    policy: EvidencePolicy | Mapping[str, Any] | None = None,
+    policy_path: str | Path | None = None,
+    metadata_path: str | Path | None = None,
+) -> GuardianReport:
     """Read and verify a JSON or CSV report file on disk without modifying any files.
 
     Files with a .csv extension are read as provider-neutral CSV reports; all other
@@ -425,9 +531,19 @@ def verify_report_file(
     """
     path = Path(report_path)
     source_str = str(report_path)
-    if not path.is_file():
+    validate_filesystem_path(report_path)
+    try:
+        info = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
         return _corrupted_report(
             f"Report file not found: {source_str}",
+            source_path=source_str,
+            code="REPORT_FILE_NOT_FOUND",
+            policy=_coerce_policy(_resolve_file_policy(policy, policy_path)),
+        )
+    if not stat.S_ISREG(info.st_mode):
+        return _corrupted_report(
+            f"Report file not found or not a regular file: {source_str}",
             source_path=source_str,
             code="REPORT_FILE_NOT_FOUND",
             policy=_coerce_policy(_resolve_file_policy(policy, policy_path)),
@@ -441,13 +557,14 @@ def verify_report_file(
             metadata_path=metadata_path,
         )
     try:
-        raw_text = path.read_text(encoding="utf-8")
-        payload = json.loads(raw_text)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raw_text = read_regular_file(path, limit=MAX_REPORT_BYTES).decode("utf-8")
+        payload = parse_json(raw_text, allow_nonfinite=True)
+    except (OSError, ValueError, OverflowError, RecursionError) as exc:
+        code = exc.code if isinstance(exc, InputSafetyError) else "CORRUPTED_JSON"
         return _corrupted_report(
             f"Failed to parse JSON report '{source_str}': {exc}",
             source_path=source_str,
-            code="CORRUPTED_JSON",
+            code=code,
             policy=_coerce_policy(_resolve_file_policy(policy, policy_path)),
         )
     effective_policy = _resolve_file_policy(policy, policy_path)

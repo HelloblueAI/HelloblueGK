@@ -92,7 +92,7 @@ legacy single-benchmark and list-of-benchmarks JSON formats.
 | `git` | Provenance object containing `commit_sha` (40 hexadecimal characters); optional `dirty`. |
 | `ci` | Provenance object containing `run_url`, an HTTP(S) URL for the producing run. |
 | `environment` | Provenance object containing `os`, `machine`, and `python_version`. |
-| `artifacts` | List of manifest entries. Each needs `path` (or `relative_path`) and `sha256`; `role`, `benchmark`, and `size_bytes` are also supported. Paths are relative to `--artifacts-dir`. |
+| `artifacts` | List of manifest entries. Each needs `path` (or `relative_path`) and `sha256`; `role`, `benchmark`, and `size_bytes` are also supported. Paths are relative to `--artifacts-dir` and must be canonical POSIX relative paths; duplicate or aliased targets and hard-linked files are rejected. See [Security and Input Integrity](../README.md#security-and-input-integrity) for input limits. |
 
 Provenance is stored in the top-level `git`, `ci`, `environment`, and
 `generated_at_utc` fields. There is no separate nested `provenance` object.
@@ -164,7 +164,8 @@ A policy is a JSON object supplied by the auditor:
 | `required_metrics` | Optional mapping from benchmark names to non-empty lists of metric names that must have measured values in that benchmark. |
 | `required_artifact_roles` | List of roles, or a mapping from benchmark names to roles. |
 | `required_artifact_paths` | Relative artifact paths that must be verified. |
-| `require_complete_directory_coverage` | Defaults to `true`. |
+| `require_complete_directory_coverage` | Defaults to `true`. Applies to directories referenced by the report. |
+| `require_full_artifacts_scan` | Defaults to `false`. When `true`, scans the entire `--artifacts-dir`, including hidden files, even if the report omits `case_dir`. Requires `--artifacts-dir` and cannot be combined with `require_complete_directory_coverage: false`. |
 
 ### Required metrics per benchmark
 

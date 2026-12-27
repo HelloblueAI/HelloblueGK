@@ -8,7 +8,17 @@ import os
 from pathlib import Path
 from typing import Any
 
+from .io_safety import (
+    MAX_REPORT_BYTES,
+    InputSafetyError,
+    UnsafeDestinationError,
+    atomic_write_private,
+    check_output_destination,
+    read_regular_file,
+    validate_filesystem_path,
+)
 from .models import GuardianReport
+from .output_safety import markdown_code, markdown_text, strip_terminal_controls
 
 _PROTECTED_PATH_KEYS = frozenset(
     {
@@ -41,13 +51,13 @@ def _fmt_pct(val: float | None) -> str:
 
 def render_json_report(report: GuardianReport) -> str:
     """Serialize a GuardianReport to pretty-printed JSON."""
-    return json.dumps(report.to_dict(), indent=2) + "\n"
+    return json.dumps(report.to_dict(), indent=2, allow_nan=False) + "\n"
 
 
 def _policy_display(value: str | None, report: GuardianReport) -> str:
     if value is not None:
         tick = chr(96)
-        cleaned = "".join(ch if ch.isprintable() and ch != tick else " " for ch in value)
+        cleaned = markdown_code(strip_terminal_controls(value))
         return tick + cleaned + tick
     if report.policy_version is None and report.policy_sha256 is None:
         return "_not supplied_"
@@ -70,8 +80,8 @@ def _absolute_tolerance_lines(report: GuardianReport) -> list[str]:
     ]
     for m in metrics:
         lines.append(
-            f"| {m.benchmark} | {m.metric} | {m.unit or 'MISSING'} | "
-            f"{_fmt_num(m.absolute_error)} | {_fmt_num(m.absolute_tolerance)} |"
+            f"| {markdown_text(m.benchmark)} | {markdown_text(m.metric)} | {markdown_text(m.unit or 'MISSING')} | "
+            f"{markdown_text(_fmt_num(m.absolute_error))} | {markdown_text(_fmt_num(m.absolute_tolerance))} |"
         )
     return lines
 
@@ -95,11 +105,11 @@ def render_markdown_report(report: GuardianReport) -> str:
         "",
         "## Executive Summary",
         "",
-        f"- **Guardian Verdict:** `{report.verdict}`",
-        f"- **Input Format:** `{report.input_format}`",
-        f"- **Source Path:** `{report.source_path or 'in-memory'}`",
-        f"- **Original Claimed `ok`:** `{report.claimed_overall_ok}`",
-        f"- **Independent Numerical Verification:** `{'PASS' if report.independent_math_ok else 'FAIL'}`",
+        f"- **Guardian Verdict:** `{markdown_code(report.verdict)}`",
+        f"- **Input Format:** `{markdown_code(report.input_format)}`",
+        f"- **Source Path:** `{markdown_code(report.source_path or 'in-memory')}`",
+        f"- **Original Claimed `ok`:** `{markdown_code(report.claimed_overall_ok)}`",
+        f"- **Independent Numerical Verification:** `{markdown_code('PASS' if report.independent_math_ok else 'FAIL')}`",
         (
             f"- **Findings Summary:** {len(report.passed)} passed, "
             f"{len(report.failed)} failed, {len(report.missing)} missing, "
@@ -107,32 +117,32 @@ def render_markdown_report(report: GuardianReport) -> str:
         ),
         f"- **Policy Version:** {_policy_display(report.policy_version, report)}",
         f"- **Policy SHA-256:** {_policy_display(report.policy_sha256, report)}",
-        f"- **Acceptance Criteria Source:** {_acceptance_description(report.acceptance_criteria_source)}",
+        f"- **Acceptance Criteria Source:** {markdown_text(_acceptance_description(report.acceptance_criteria_source))}",
         "",
         "## Assessment Summary",
         "",
         "| Dimension | Status | Assessment |",
         "| --- | --- | --- |",
         (
-            f"| `evidence_integrity` | **{report.assessment.evidence_integrity.status}** | "
-            f"{report.assessment.evidence_integrity.summary} |"
+            f"| `evidence_integrity` | **{markdown_text(report.assessment.evidence_integrity.status)}** | "
+            f"{markdown_text(report.assessment.evidence_integrity.summary)} |"
         ),
         (
-            f"| `numerical_consistency` | **{report.assessment.numerical_consistency.status}** | "
-            f"{report.assessment.numerical_consistency.summary} |"
+            f"| `numerical_consistency` | **{markdown_text(report.assessment.numerical_consistency.status)}** | "
+            f"{markdown_text(report.assessment.numerical_consistency.summary)} |"
         ),
         (
-            f"| `evidence_completeness` | **{report.assessment.evidence_completeness.status}** | "
-            f"{report.assessment.evidence_completeness.summary} |"
+            f"| `evidence_completeness` | **{markdown_text(report.assessment.evidence_completeness.status)}** | "
+            f"{markdown_text(report.assessment.evidence_completeness.summary)} |"
         ),
         "",
         "## Evidence Classification (Simulated vs Physical Measurement)",
         "",
-        f"- **Classification:** `{report.evidence_classification.classification}`",
-        f"- **Declared `evidence_type`:** `{report.evidence_classification.declared_type or 'not declared'}`",
-        f"- **Inferred from Signals:** `{report.evidence_classification.inferred_type}`",
-        f"- **Is Physical Hardware Measurement:** `{report.evidence_classification.is_physical_measurement}`",
-        f"- **Assessment:** {report.evidence_classification.summary}",
+        f"- **Classification:** `{markdown_code(report.evidence_classification.classification)}`",
+        f"- **Declared `evidence_type`:** `{markdown_code(report.evidence_classification.declared_type or 'not declared')}`",
+        f"- **Inferred from Signals:** `{markdown_code(report.evidence_classification.inferred_type)}`",
+        f"- **Is Physical Hardware Measurement:** `{markdown_code(report.evidence_classification.is_physical_measurement)}`",
+        f"- **Assessment:** {markdown_text(report.evidence_classification.summary)}",
         "",
         "## Independent Metric Verification",
         "",
@@ -152,11 +162,11 @@ def render_markdown_report(report: GuardianReport) -> str:
                 if not m.passed and m.unit_source == "missing":
                     status_label = "UNVERIFIED"
                 lines.append(
-                    f"| `{bench.name}` | `{m.metric}` | {unit_display} | "
-                    f"{_fmt_num(m.measured)} | {_fmt_num(m.analytical)} | "
-                    f"{_fmt_pct(m.reported_relative_error)} | "
-                    f"{_fmt_pct(m.recomputed_relative_error)} | "
-                    f"{_fmt_pct(m.tolerance)} | **{status_label}** |"
+                    f"| `{markdown_code(bench.name)}` | `{markdown_code(m.metric)}` | {markdown_text(unit_display)} | "
+                    f"{markdown_text(_fmt_num(m.measured))} | {markdown_text(_fmt_num(m.analytical))} | "
+                    f"{markdown_text(_fmt_pct(m.reported_relative_error))} | "
+                    f"{markdown_text(_fmt_pct(m.recomputed_relative_error))} | "
+                    f"{markdown_text(_fmt_pct(m.tolerance))} | **{markdown_text(status_label)}** |"
                 )
         lines.extend(_absolute_tolerance_lines(report))
     else:
@@ -171,8 +181,8 @@ def render_markdown_report(report: GuardianReport) -> str:
             ]
         )
         for p in report.provenance:
-            val_display = f"`{p.value}`" if p.value is not None else "_missing_"
-            lines.append(f"| `{p.field}` | **{p.status.upper()}** | {val_display} | {p.message} |")
+            val_display = f"`{markdown_code(p.value)}`" if p.value is not None else "_missing_"
+            lines.append(f"| `{markdown_code(p.field)}` | **{markdown_text(p.status.upper())}** | {val_display} | {markdown_text(p.message)} |")
     else:
         lines.append("_No provenance metadata evaluated._")
 
@@ -186,13 +196,13 @@ def render_markdown_report(report: GuardianReport) -> str:
         )
         for art in report.artifacts:
             sha_display = (
-                f"`{art.expected_sha256[:12]}...`"
+                f"`{markdown_code(art.expected_sha256[:12])}...`"
                 if art.expected_sha256
                 else "_none_"
             )
             lines.append(
-                f"| `{art.benchmark}` | `{art.role}` | `{art.path}` | "
-                f"**{art.status.upper()}** | {sha_display} | {art.message} |"
+                f"| `{markdown_code(art.benchmark)}` | `{markdown_code(art.role)}` | `{markdown_code(art.path)}` | "
+                f"**{markdown_text(art.status.upper())}** | {sha_display} | {markdown_text(art.message)} |"
             )
     else:
         lines.append("_No source artifacts declared or referenced._")
@@ -200,34 +210,34 @@ def render_markdown_report(report: GuardianReport) -> str:
     lines.extend(["", "## What Passed", ""])
     if report.passed:
         for item in report.passed:
-            lines.append(f"- **[`{item.code}`]** (`{item.subject}`): {item.message}")
+            lines.append(f"- **[`{markdown_code(item.code)}`]** (`{markdown_code(item.subject)}`): {markdown_text(item.message)}")
     else:
         lines.append("- _None._")
 
     lines.extend(["", "## What Failed", ""])
     if report.failed:
         for item in report.failed:
-            lines.append(f"- **[`{item.code}`]** (`{item.subject}`): {item.message}")
+            lines.append(f"- **[`{markdown_code(item.code)}`]** (`{markdown_code(item.subject)}`): {markdown_text(item.message)}")
     else:
         lines.append("- _None._")
 
     lines.extend(["", "## What Is Missing", ""])
     if report.missing:
         for item in report.missing:
-            lines.append(f"- **[`{item.code}`]** (`{item.subject}`): {item.message}")
+            lines.append(f"- **[`{markdown_code(item.code)}`]** (`{markdown_code(item.subject)}`): {markdown_text(item.message)}")
     else:
         lines.append("- _None._")
 
     lines.extend(["", "## What Requires Human Review", ""])
     if report.human_review:
         for item in report.human_review:
-            lines.append(f"- **[`{item.code}`]** (`{item.subject}`): {item.message}")
+            lines.append(f"- **[`{markdown_code(item.code)}`]** (`{markdown_code(item.subject)}`): {markdown_text(item.message)}")
     else:
         lines.append("- _None._")
 
     lines.extend(["", "## Documented Limitations", ""])
     for lim in report.limitations:
-        lines.append(f"- {lim}")
+        lines.append(f"- {markdown_text(lim)}")
 
     lines.append("")
     return "\n".join(lines)
@@ -238,13 +248,18 @@ class UnsafeOutputPathError(ValueError):
 
 
 def _resolved(path: str | Path) -> Path:
-    return Path(path).expanduser().resolve()
+    try:
+        return validate_filesystem_path(path).expanduser().resolve()
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise UnsafeOutputPathError(
+            f"Refusing to write output: invalid filesystem path: {exc}"
+        ) from exc
 
 
 def _same_existing_file(left: Path, right: Path) -> bool:
     try:
         return left.exists() and right.exists() and os.path.samefile(left, right)
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
@@ -258,23 +273,84 @@ def _is_within(path: Path, directory: Path) -> bool:
     return True
 
 
+class _ProtectedObject(dict):
+    """Retain every value, including duplicate keys, when collecting protected evidence."""
+
+    def __init__(self, pairs: list[tuple[str, Any]]) -> None:
+        super().__init__(pairs)
+        self.entries = pairs
+
+
+def _object_entries(value: Mapping[Any, Any]) -> list[tuple[Any, Any]]:
+    if isinstance(value, _ProtectedObject):
+        return list(value.entries)
+    return list(value.items())
+
+
 def _iter_declared_paths(value: Any) -> list[str]:
     found: list[str] = []
-    if isinstance(value, str):
-        if value.strip():
-            found.append(value.strip())
-    elif isinstance(value, Mapping):
-        for key in ("path", "relative_path"):
-            item = value.get(key)
-            if isinstance(item, str) and item.strip():
-                found.append(item.strip())
-        for item in value.values():
-            if isinstance(item, (list, Mapping)):
-                found.extend(_iter_declared_paths(item))
-    elif isinstance(value, list):
-        for item in value:
-            found.extend(_iter_declared_paths(item))
+    stack = [value]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, str):
+            if node.strip():
+                found.append(node.strip())
+        elif isinstance(node, Mapping):
+            for key, item in _object_entries(node):
+                if key in ("path", "relative_path") and isinstance(item, str) and item.strip():
+                    found.append(item.strip())
+                if isinstance(item, (list, Mapping)):
+                    stack.append(item)
+        elif isinstance(node, list):
+            stack.extend(node)
     return found
+
+
+def _read_protected_payload(input_path: str | Path) -> Any:
+    try:
+        raw = read_regular_file(input_path, limit=MAX_REPORT_BYTES)
+        text = raw.decode("utf-8-sig")
+        # The protection traversal is iterative, so retain protection for any
+        # document the decoder can read, even if verification rejects its depth.
+        return json.loads(text, object_pairs_hook=_ProtectedObject)
+    except InputSafetyError as exc:
+        if exc.code == "INPUT_LIMIT_EXCEEDED":
+            raise UnsafeOutputPathError(
+                "Refusing to write output: input exceeds safety limits, so protected "
+                "evidence paths cannot be determined."
+            ) from exc
+        return None
+    except RecursionError as exc:
+        raise UnsafeOutputPathError(
+            "Refusing to write output: input is nested too deeply to determine "
+            "protected evidence paths."
+        ) from exc
+    except (OSError, ValueError, OverflowError):
+        return None
+
+
+def _declared_evidence(payload: Any) -> list[str]:
+    declared: list[str] = []
+    stack = [payload]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, Mapping):
+            for key, value in _object_entries(node):
+                if key in _PROTECTED_PATH_KEYS:
+                    declared.extend(_iter_declared_paths(value))
+                stack.append(value)
+        elif isinstance(node, list):
+            stack.extend(node)
+    return declared
+
+
+def _add_protected(path: Path, protected: list[Path]) -> None:
+    try:
+        validate_filesystem_path(path)
+        protected.append(_resolved(path))
+    except InputSafetyError:
+        # Invalid declared paths cannot identify a writable evidence file.
+        return
 
 
 def collect_protected_evidence_paths(
@@ -289,32 +365,13 @@ def collect_protected_evidence_paths(
     if artifacts_dir is not None:
         roots.append(_resolved(artifacts_dir))
 
-    payload: Any = None
-    try:
-        payload = json.loads(Path(input_path).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        payload = None
-
-    declared: list[str] = []
-
-    def walk(node: Any) -> None:
-        if isinstance(node, Mapping):
-            for key, value in node.items():
-                if key in _PROTECTED_PATH_KEYS:
-                    declared.extend(_iter_declared_paths(value))
-                walk(value)
-        elif isinstance(node, list):
-            for item in node:
-                walk(item)
-
-    walk(payload)
-    for raw in declared:
+    for raw in _declared_evidence(_read_protected_payload(input_path)):
         candidate = Path(raw)
         if candidate.is_absolute():
-            protected.append(_resolved(candidate))
+            _add_protected(candidate, protected)
         else:
             for root in roots:
-                protected.append(_resolved(root / candidate))
+                _add_protected(root / candidate, protected)
     return protected
 
 
@@ -372,6 +429,13 @@ def check_output_path_safety(
             raise UnsafeOutputPathError(
                 f"Refusing to write {label} '{output_path}': --json-out and --md-out resolve to the same path."
             )
+
+    try:
+        check_output_destination(output_path)
+    except UnsafeDestinationError as exc:
+        raise UnsafeOutputPathError(
+            f"Refusing to write {label} '{output_path}': {str(exc).removeprefix('Refusing to write output ')}"
+        ) from exc
 
 
 def _check_metadata_safety(
@@ -434,4 +498,9 @@ def write_report_output(
         label=label,
         metadata_path=metadata_path,
     )
-    out_path.write_text(text, encoding="utf-8")
+    try:
+        atomic_write_private(out_path, text)
+    except UnsafeDestinationError as exc:
+        raise UnsafeOutputPathError(
+            f"Refusing to write {label} '{output_path}': {str(exc).removeprefix('Refusing to write output ')}"
+        ) from exc

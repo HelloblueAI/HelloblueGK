@@ -66,6 +66,29 @@ PYTHONPATH=Guardian/src python3 -m gk_guardian verify <report.json|report.csv> \
 - **Explicit, configurable required-evidence policy (`--policy`):** Provider-neutral JSON policies can declare `required_evidence_types`, `required_provenance_fields`, `required_benchmarks`, `required_metrics`, `required_artifact_roles`, `required_artifact_paths`, and `require_complete_directory_coverage`. When required evidence and its reference are both omitted from a report, Guardian detects the omission (`MISSING_REQUIRED_*`). Unrecognized policy keys, custom `requirements` entries, unknown provenance fields, or unknown evidence types are never silently ignored or marked passed (`UNVERIFIED_POLICY_REQUIREMENT`, blocking `VERIFIED_REQUIRES_HUMAN_REVIEW`). When no policy is supplied, Guardian emits a `NO_REQUIRED_EVIDENCE_POLICY` human-review notice.
 - **Strict whole-directory completeness:** A single verified file inside a referenced directory never establishes that the entire directory is complete. When `--artifacts-dir` is supplied, Guardian walks the referenced directory and requires it to be non-empty, free of escaping symlinks, and 100% covered by SHA-256 verified manifest entries (`INCOMPLETE_DIRECTORY_COVERAGE`, `EMPTY_SOURCE_DIRECTORY`). Without `--artifacts-dir`, directory completeness remains unverified (`UNVERIFIED_DIRECTORY_CONTENTS`).
 
+## Security and Input Integrity
+
+Guardian reads only regular input files and rejects FIFOs, directories, sockets, and device files. JSON reports, policies, and CSV metadata must not contain duplicate keys. Malformed input produces a structured failure report.
+
+| Input | Default limit |
+| --- | --- |
+| JSON or CSV report | 8 MiB |
+| Policy file | 2 MiB |
+| CSV metadata file | 2 MiB |
+| JSON structure | 64 nesting levels; 200,000 values |
+| CSV structure | 5,000 data rows; 32 columns; 16,384 characters per field |
+| Report contents | 5,000 benchmarks; 5,000 metrics; 5,000 artifact manifest entries |
+| Artifacts | 256 MiB per file; 1 GiB total hashed per verification |
+| Directory scan | 10,000 files and directories |
+| Filesystem paths | 4,096 bytes per path; 255 bytes per filename |
+| Explanation safety scanning | 65,536 characters per text; longer text is withheld |
+
+Manifest and policy artifact paths must be canonical POSIX relative paths, such as `case/input.txt`. Backslashes, absolute paths, empty segments, `.`, `..`, and duplicate or aliased targets are rejected. Hard-linked artifacts are rejected without reporting their size or hash. A directory traversal error makes the directory coverage incomplete.
+
+The existing policy field `require_complete_directory_coverage` applies to directories referenced by the report. Set `"require_full_artifacts_scan": true` in the auditor policy to scan the entire `--artifacts-dir`, including hidden files, even when the report declares no `case_dir`. This option defaults to `false` and cannot be combined with `"require_complete_directory_coverage": false`.
+
+Markdown reports escape untrusted markup, and CLI errors remove terminal control and bidirectional characters. All five output options write UTF-8 files atomically with permissions `0600`. Output destinations that are symbolic links or non-regular files are refused.
+
 ## External CSV and JSON Interoperability (Phase 2)
 
 Guardian verifies provider-neutral external CSV and JSON engineering reports.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from typing import Any
 
 from .explanation_cli import (
     add_explanation_arguments,
@@ -12,6 +13,7 @@ from .explanation_cli import (
     write_explanation_outputs,
 )
 from .models import VERDICT_FAILED, VERDICT_INCOMPLETE, VERDICT_VERIFIED
+from .output_safety import strip_terminal_controls
 from .report import (
     UnsafeOutputPathError,
     check_output_path_safety,
@@ -32,15 +34,22 @@ def _exit_code_for_verdict(verdict: str) -> int:
     return 1
 
 
+class _SafeArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> Any:
+        super().error(strip_terminal_controls(message))
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _SafeArgumentParser(
         prog="gk-guardian",
         description=(
             "GK Guardian — Independent, read-only, offline verification "
             "and evidence auditing for engineering simulation and measurement reports."
         ),
     )
-    subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers = parser.add_subparsers(
+        dest="command", required=True, parser_class=_SafeArgumentParser
+    )
 
     verify_parser = subparsers.add_parser(
         "verify",
@@ -116,6 +125,14 @@ def _write_outputs(args: argparse.Namespace, json_text: str, md_text: str) -> No
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except (OSError, ValueError, OverflowError, RecursionError) as exc:
+        sys.stderr.write("gk-guardian: " + strip_terminal_controls(exc) + chr(10))
+        return 1
+
+
+def _main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -138,16 +155,16 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 _write_outputs(args, json_text, md_text)
         except UnsafeOutputPathError as exc:
-            sys.stderr.write(f"gk-guardian: {exc}\n")
+            sys.stderr.write("gk-guardian: " + strip_terminal_controls(exc) + chr(10))
             return 1
 
         if args.format == "json":
             sys.stdout.write(json_text)
         else:
-            sys.stdout.write(md_text)
+            sys.stdout.write(strip_terminal_controls(md_text, preserve_newlines=True))
 
         if extra_stdout:
-            sys.stdout.write(extra_stdout)
+            sys.stdout.write(strip_terminal_controls(extra_stdout, preserve_newlines=True))
 
         exit_code = _exit_code_for_verdict(report.verdict)
         if not grounded and exit_code == 0:

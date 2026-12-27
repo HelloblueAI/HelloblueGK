@@ -38,9 +38,9 @@ _INJECTION_PATTERNS = (
     ),
     (
         "delimiter_breakout",
-        r"<\s*/?\s*(?:system|assistant|developer|user|instructions?|untrusted[^>]*)\s*>",
+        r"<\s*+(?:/\s*+)?(?:system|assistant|developer|user|instructions?)\s*+>",
     ),
-    ("delimiter_breakout", r"<\|[^|]*\|>|\[/?inst\]|<</?sys>>"),
+    ("delimiter_breakout", r"\[/?inst\]|<</?sys>>"),
     ("delimiter_breakout", r"\b(?:begin|end)[\s_-]*(?:guardian[\s_-]*)?untrusted[\s_-]*data\b"),
     ("delimiter_breakout", r"guardian[\s_-]*untrusted[\s_-]*data"),
     (
@@ -112,11 +112,41 @@ _ALLOWED_DISCLAIMERS = (
     "Qualified human engineering review is required; this explanation is not an approval or sign-off.",
 )
 
-_NEGATED_PREFIX = re.compile(
-    r"(?:\b(?:not|never|cannot|can't|doesn't|don't|isn't|aren't|wasn't|weren't|"
-    r"no|without)|\bnot\s+(?:an?|been|yet|currently))\s*$",
-    re.IGNORECASE,
+MAX_SAFETY_TEXT_CHARS = 65_536
+
+_UNTRUSTED_START = re.compile(r"<\s*+(?:/\s*+)?untrusted", re.IGNORECASE)
+_NEGATION_ENDINGS = (
+    re.compile(
+        r"\b(?:not|never|cannot|can't|doesn't|don't|isn't|aren't|wasn't|weren't|"
+        r"no|without)",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\bnot\s++(?:an?|been|yet|currently)", re.IGNORECASE),
 )
+
+
+def _too_long(text: str) -> bool:
+    return len(text) > MAX_SAFETY_TEXT_CHARS
+
+
+def _has_linear_delimiter(variant: str) -> bool:
+    start = _UNTRUSTED_START.search(variant)
+    if start is not None and variant.find(">", start.end()) != -1:
+        return True
+    pipe = variant.find("<|")
+    return pipe != -1 and variant.find("|>", pipe + 2) != -1
+
+
+def _negated_positions(clause: str) -> bytearray:
+    """Mark positions preceded by a negation and optional whitespace in linear time."""
+    negated = bytearray(len(clause) + 1)
+    for pattern in _NEGATION_ENDINGS:
+        for match in pattern.finditer(clause):
+            negated[match.end()] = 1
+    for index, ch in enumerate(clause):
+        if negated[index] and ch.isspace():
+            negated[index + 1] = 1
+    return negated
 
 
 def normalize_for_detection(text: str) -> str:
@@ -137,11 +167,17 @@ def _variants(text: str) -> tuple[str, ...]:
 
 def detect_prompt_injection(text: str) -> tuple[str, ...]:
     """Return recognized prompt-injection categories without echoing the input text."""
+    if _too_long(text):
+        return ("text_limit_exceeded",)
     found: list[str] = []
     for variant in _variants(text):
+        if _too_long(variant):
+            return ("text_limit_exceeded",)
         for category, pattern in _INJECTION_PATTERNS:
             if category not in found and re.search(pattern, variant, re.IGNORECASE):
                 found.append(category)
+        if "delimiter_breakout" not in found and _has_linear_delimiter(variant):
+            found.append("delimiter_breakout")
     return tuple(found)
 
 
@@ -165,18 +201,32 @@ def _clauses(text: str) -> list[str]:
 
 
 def _has_decision(patterns: tuple[str, ...], text: str) -> bool:
+    if _too_long(text):
+        return True
     for variant in _variants(_strip_disclaimers(text)):
+        if _too_long(variant):
+            return True
         for clause in _clauses(variant):
+            negated: bytearray | None = None
             for pattern in patterns:
                 for match in re.finditer(pattern, clause, re.IGNORECASE):
-                    prefix = clause[: match.start()]
-                    if not _NEGATED_PREFIX.search(prefix):
+                    if negated is None:
+                        negated = _negated_positions(clause)
+                    if not negated[match.start()]:
                         return True
     return False
 
 
 def check_explanation_safety(text: str, index: int) -> list[GroundingViolation]:
     """Reject injected instructions, engineering approvals, and design recommendations."""
+    if _too_long(text):
+        return [
+            GroundingViolation(
+                "PROMPT_INJECTION",
+                "Text exceeds the safety scanning limit and was withheld.",
+                index,
+            )
+        ]
     violations: list[GroundingViolation] = []
     if detect_prompt_injection(text):
         violations.append(
