@@ -8,6 +8,7 @@ import sys
 from .explanation_cli import (
     add_explanation_arguments,
     explanation_requested,
+    validate_explanation_arguments,
     write_explanation_outputs,
 )
 from .models import VERDICT_FAILED, VERDICT_INCOMPLETE, VERDICT_VERIFIED
@@ -119,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "verify":
+        validate_explanation_arguments(parser, args)
         report = verify_report_file(
             args.report_json,
             artifacts_dir=args.artifacts_dir,

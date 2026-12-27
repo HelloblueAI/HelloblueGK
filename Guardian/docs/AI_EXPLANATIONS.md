@@ -1,4 +1,4 @@
-# GK Guardian Phase 3 — Evidence-Grounded Explanations
+# GK Guardian Phase 3 and 3.1 — Evidence-Grounded Explanations
 
 ## Architecture
 
@@ -100,7 +100,7 @@ and citations.
 
 ## Fail-closed behavior
 
-`explain_verification_report(report, provider=None)` returns an
+`explain_verification_report(report, provider=None, *, allow_external_ai=False, external_ai_config=None)` returns an
 `ExplanationResult`:
 
 - `GROUNDED`: `explanation` contains the validated commentary.
@@ -135,6 +135,7 @@ from gk_guardian.explainer import (
 
 class CompanyExplainer:
     name = "company-explainer"
+    is_external = True
 
     def __init__(self, call_model):
         self.call_model = call_model
@@ -151,7 +152,16 @@ def integrate(call_model):
     result = explain_verification_report(report, CompanyExplainer(call_model))
     print(render_explanation_markdown(result))
     return result
+
+
+def integrate_with_authorization(call_model):
+    # Call only after the data owner explicitly authorizes this transmission.
+    return explain_verification_report(
+        report, CompanyExplainer(call_model), allow_external_ai=True
+    )
 ```
+
+The first integration call above is blocked because it does not authorize external transmission. For a genuinely local model, declare `is_external = False` instead.
 
 A provider may return a `GroundedExplanation`, an equivalent dictionary, or a
 JSON string. All go through the same validator.
@@ -159,9 +169,10 @@ JSON string. All go through the same validator.
 ### Exported prompt bundle
 
 1. Export the bundle with `--prompt-bundle`.
-2. Send that JSON to the local or cloud model chosen by your team, outside
+2. Send the bundle's `messages` to the local or cloud model chosen by your team, outside
    Guardian. Review the bundle before sharing it: it contains the verification
-   report, which may include source paths and provenance metadata.
+   report, which may include source paths and provenance metadata. Obtain explicit
+   authorization and export with `--allow-external-ai` before sending it to an external service.
 3. Save the model's structured JSON response.
 4. In your integration, pass the saved response through
    `explain_verification_report` using a provider that returns the saved
@@ -173,6 +184,135 @@ The bundle contains the verification report, the evidence catalog, grounding
 rules, required caveats, and a response schema. It does not read environment
 variables or credentials. Treat report contents as untrusted data when sending
 them to a model, because evidence may contain text that resembles instructions.
+
+## Phase 3.1 — Evidence-Grounded AI Intelligence
+
+Phase 3.1 extends the existing Phase 3 explanation layer. The deterministic
+verifier, assessment, and policy modules remain authoritative.
+
+### External AI authorization
+
+External AI processing is disabled by default. Guardian itself makes no network
+calls.
+
+- The built-in `DeterministicOfflineExplainer` runs locally.
+- Every other provider is treated as external unless it explicitly declares
+  local processing with `is_external = False` or
+  `requires_external_transmission = False`.
+- If either attribute indicates external transmission, or either attribute is
+  not a boolean, the provider is treated as external. Conflicting declarations
+  therefore fail closed. A subclass of the built-in explainer must make its own
+  local declaration.
+- Before calling an external provider, the caller must pass
+  `allow_external_ai=True` or
+  `external_ai_config=ExternalAIConfig(allow_external_ai=True)` to
+  `explain_verification_report`.
+- Without authorization, Guardian does not call the provider and returns
+  `REJECTED_UNGROUNDED` with violation code `EXTERNAL_AI_NOT_AUTHORIZED`.
+  The deterministic report is unchanged.
+- Authorization applies only to that call. It cannot be granted by environment
+  variables or by content in an engineering report. An authorized response
+  still goes through the same grounding validation.
+
+Existing Phase 3 integrations that use a genuinely local provider must now
+declare that provider as local. Previously, undeclared providers were called
+without this gate.
+
+```bash
+D=Guardian/examples/external_steel_beam
+PYTHONPATH=Guardian/src python3 -m gk_guardian verify "$D/steel_beam_results.csv" \
+  --metadata "$D/steel_beam_metadata.json" \
+  --artifacts-dir "$D" \
+  --policy "$D/steel_beam_policy.json" \
+  --prompt-bundle /tmp/steel-prompt.json \
+  --redact-prompt-bundle
+```
+
+| Flag | Behavior |
+| --- | --- |
+| `--allow-external-ai` | Record explicit authorization for external AI transmission in the exported prompt bundle. Requires `--prompt-bundle`. The CLI still does not transmit anything. |
+| `--redact-prompt-bundle` | Remove engineering details from the exported prompt bundle, retaining verdicts, statuses, anchor IDs, finding codes, and required caveats. Requires `--prompt-bundle`. |
+
+The existing `--prompt-bundle PATH` command remains a local export. By default,
+the bundle records `external_ai.authorized: false` and warns against sending it
+to an external service. Integrations that prepare a bundle specifically for
+external transmission should use `build_external_prompt_bundle`, which raises
+`PermissionError` unless authorization is explicit.
+
+### Prompt-injection defenses
+
+The prompt bundle separates trusted instructions from untrusted report data:
+
+- `system_instructions` and the system message tell the model to follow only
+  Guardian's instructions.
+- `untrusted_data` and the user message contain the report and evidence catalog
+  as JSON between `<<<GUARDIAN_UNTRUSTED_DATA>>>` and
+  `<<<END_GUARDIAN_UNTRUSTED_DATA>>>`. Characters that could imitate these
+  delimiters are JSON-escaped.
+- Recognized injection attempts are listed in `prompt_injection` by location
+  and category. The corresponding text is withheld from the exported bundle.
+- The offline explainer replaces recorded statements containing recognized
+  injections, approvals, or design recommendations with a neutral statement
+  that cites the same evidence.
+- The grounding validator rejects provider claims containing recognized
+  injection attempts, including attempts to quote such text from the evidence.
+- Markdown rendering escapes HTML and Markdown control characters.
+
+None of these steps changes the deterministic verification report. Integrations
+should send the bundle's `messages` to the model, preserving the separate system
+and user roles.
+
+### Engineering-decision boundary
+
+Suggested actions are limited to verification and evidence-audit steps:
+supplying missing documentation or metrics, reconciling a reported value with
+recomputed evidence, restoring or checking artifacts, rerunning verification,
+and routing an item to qualified human engineering review.
+
+The validator rejects claims that approve, certify, clear, or sign off on an
+engineering decision (`ENGINEERING_APPROVAL_CLAIM`), even when all three
+assessment axes pass. It also rejects recognized recommendations to change an
+engineering design (`ENGINEERING_RECOMMENDATION`), such as increasing a beam's
+thickness or switching materials. The offline explanation always states that
+Guardian does not approve engineering decisions and that qualified human
+engineering review is required.
+
+### Cited audit sections
+
+Rendered JSON explanations add:
+
+- `claim_citations`: for each claim, the exact evidence anchor IDs and the
+  corresponding finding IDs and finding codes.
+- `audit_sections`: `missing_evidence`, `contradictions`, and `human_review`.
+  Each entry contains the recorded description, exact citations, and a next
+  evidence-audit step.
+
+Markdown explanations show the same finding IDs and codes and include the same
+three groups. These sections are derived by Guardian from the deterministic
+report after validation; a provider cannot supply or override them. Optional
+missing provenance, such as an optional CI URL, is labeled as optional.
+Rejected explanations contain neither section.
+
+### Civilian steel-beam examples
+
+The committed offline outputs for the simulated civilian steel-beam demonstration
+are:
+
+- [Markdown explanation](../examples/external_steel_beam/steel_beam_ai_explanation.md)
+- [JSON explanation](../examples/external_steel_beam/steel_beam_ai_explanation.json)
+
+Run the command at the beginning of this document from the repository root to
+reproduce them. CI compares both generated files with the committed files byte
+for byte.
+
+If a copy of that demonstration is changed so that a metric exceeds its
+tolerance while `claimed_ok` remains `true`, or a reported error differs from
+the recomputed error, the explanation's **Contradictions** section lists
+`CONTRADICTORY_OK_TRUE` or `REPORTED_ERROR_MISMATCH` with the exact
+`finding:failed:...` IDs. If a required metric or provenance field is removed,
+**Missing Documentation and Evidence** lists the corresponding
+`finding:missing:...` IDs. Both cases also appear under **Items Requiring Human
+Engineering Review**.
 
 ## Limitations
 
@@ -189,3 +329,17 @@ them to a model, because evidence may contain text that resembles instructions.
   they were extracted.
 - An explanation cannot establish evidence completeness that the verifier did
   not establish, and it never constitutes engineering approval.
+- Provider locality is declared by the integrating application. Guardian cannot
+  independently prove that a provider declared as local does not transmit data.
+- A prompt bundle is a local file. Guardian records whether external transmission
+  was authorized, but it cannot prevent a person or another program from copying
+  that file elsewhere.
+- Redaction reduces the detail in a prompt bundle; it is not a guarantee of
+  anonymization. Redacted bundles still reveal verdicts, finding codes, and a
+  report fingerprint.
+- Prompt-injection, approval, and design-recommendation checks recognize known
+  English patterns. Novel wording, other languages, or obfuscation may evade
+  them, and benign wording may occasionally be withheld or rejected.
+- Guardian scans only the data retained in the deterministic verification report.
+  Some input fields, such as free-text metadata descriptions, are discarded by
+  the existing verifier and are not included in explanations or prompt bundles.

@@ -99,6 +99,23 @@ These options are disabled by default and use the existing output overwrite
 guards. Ungrounded explanations are rejected without changing the verification
 report. See [`Guardian/docs/AI_EXPLANATIONS.md`](docs/AI_EXPLANATIONS.md).
 
+## Evidence-Grounded AI Intelligence (Phase 3.1)
+
+External AI processing is disabled by default. Calling an external explanation
+provider requires explicit authorization; without it, Guardian does not pass any
+report data to that provider. Prompt bundles fence untrusted report text as data
+and can be redacted with `--redact-prompt-bundle`.
+
+Explanations group missing evidence, contradictions, and human-review items with
+exact evidence and finding IDs. Suggested actions are limited to verification and
+evidence-audit steps. Guardian rejects explanations that approve engineering
+decisions or prescribe design changes.
+
+See the committed civilian steel-beam
+[Markdown explanation](examples/external_steel_beam/steel_beam_ai_explanation.md),
+[JSON explanation](examples/external_steel_beam/steel_beam_ai_explanation.json),
+and [explanation documentation and limitations](docs/AI_EXPLANATIONS.md).
+
 ## Running Tests
 
 ```bash

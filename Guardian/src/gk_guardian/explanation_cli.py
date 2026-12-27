@@ -50,6 +50,29 @@ def add_explanation_arguments(parser: argparse.ArgumentParser) -> None:
         metavar="PATH",
         help="Optional output path for a provider-neutral JSON prompt bundle (no network calls).",
     )
+    parser.add_argument(
+        "--allow-external-ai",
+        action="store_true",
+        help=(
+            "Explicitly authorize external AI transmission of the exported prompt bundle. "
+            "Requires --prompt-bundle. Guardian itself makes no network calls."
+        ),
+    )
+    parser.add_argument(
+        "--redact-prompt-bundle",
+        action="store_true",
+        help="Remove engineering details from the exported prompt bundle. Requires --prompt-bundle.",
+    )
+
+
+def validate_explanation_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if args.prompt_bundle is None:
+        for attr, flag in (
+            ("allow_external_ai", "--allow-external-ai"),
+            ("redact_prompt_bundle", "--redact-prompt-bundle"),
+        ):
+            if getattr(args, attr, False):
+                parser.error(f"{flag} requires --prompt-bundle.")
 
 
 def explanation_requested(args: argparse.Namespace) -> bool:
@@ -116,7 +139,11 @@ def write_explanation_outputs(
             else:
                 extra_stdout = "\n" + rendered["explain_markdown"]
     if args.prompt_bundle is not None:
-        rendered["prompt_bundle"] = render_prompt_bundle_json(report)
+        rendered["prompt_bundle"] = render_prompt_bundle_json(
+            report,
+            allow_external_ai=getattr(args, "allow_external_ai", False),
+            redact=getattr(args, "redact_prompt_bundle", False),
+        )
 
     for attr, label in _ALL_OUTPUTS:
         path = getattr(args, attr)

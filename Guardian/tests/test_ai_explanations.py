@@ -55,6 +55,7 @@ class MockProvider:
     """In-memory provider used to simulate external explanation services."""
 
     name = "mock-external-provider"
+    is_external = False
 
     def __init__(self, transform: Callable[[GroundedExplanation], Any]) -> None:
         self.transform = transform
@@ -483,6 +484,7 @@ class TestAdversarialProviders(ExplanationTestCase):
     def test_provider_mutation_is_isolated(self) -> None:
         class MutatingProvider:
             name = "mutating-provider"
+            is_external = False
 
             def generate(self, report: Any, evidence_catalog: Any) -> Any:
                 explanation = DeterministicOfflineExplainer().generate(report, evidence_catalog)
@@ -719,6 +721,11 @@ class TestExplanationCLI(ExplanationTestCase):
                 "grounding_rules",
                 "required_caveats",
                 "response_schema",
+                "system_instructions",
+                "untrusted_data",
+                "prompt_injection",
+                "external_ai",
+                "messages",
             },
         )
         self.assertEqual(bundle["verification_report"], self.good.to_dict())
