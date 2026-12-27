@@ -1,4 +1,4 @@
-# GK Guardian Phase 3 and 3.1 — Evidence-Grounded Explanations
+# GK Guardian Phase 3, 3.1 and 3.2 — Evidence-Grounded Explanations
 
 ## Architecture
 
@@ -81,11 +81,12 @@ entries. It rejects an explanation when:
 - Its structured fields or recognized prose contradict the overall verdict or
   any assessment axis.
 - A claim has no citations, or cites an unknown anchor.
+- A claim lacks an approved template, uses a template in the wrong section or
+  with incompatible evidence, or differs from the exact canonical rendering.
 - A claim refers to an unknown finding code, benchmark, metric, artifact, or
   hash, including through structured assertions.
 - Numeric values, labeled metric values, percentages, or units contradict the
-  cited evidence. Exact values and Guardian's standard display rounding are
-  accepted.
+  cited evidence. Accepted claims must also use the canonical template rendering.
 - It presents simulated, hybrid, or unknown evidence as physical or
   experimental validation, or omits the required data-origin caveat.
 - It claims completeness when completeness is `INCOMPLETE` or `UNVERIFIED`,
@@ -314,17 +315,107 @@ the recomputed error, the explanation's **Contradictions** section lists
 `finding:missing:...` IDs. Both cases also appear under **Items Requiring Human
 Engineering Review**.
 
+## Phase 3.2 — Evidence Grounding Hardening
+
+Every explanation claim must use an approved template. A valid evidence citation
+alone does not make a statement grounded. For example, citing the verdict,
+data origin, a metric, or a benchmark does not allow a provider to claim that
+the beam was tested in a laboratory, that an independent specialist reviewed
+the benchmark, or that the component can withstand its intended service conditions.
+
+### Approved template catalog
+
+`explanation_templates.py` defines a finite catalog, currently version `3.2.0`.
+Each template specifies:
+
+- a unique `template_id`;
+- the explanation sections in which it may appear;
+- the required evidence anchor kinds and number of citations;
+- any condition on the recorded evidence, such as a missing artifact or a
+  recorded contradiction;
+- deterministic extraction of slots from the cited evidence anchors and the
+  exact text rendered from those slots.
+
+The catalog covers the verdict, assessment axes, benchmarks, metrics, artifacts,
+provenance, data origin, findings, contradictions, missing evidence, and
+verification or human-review actions. `DeterministicOfflineExplainer` emits
+these template IDs, and accepted JSON explanations include them.
+
+`grounding.py` rebuilds the evidence catalog from the authoritative report and
+independently renders each claim. If recorded text contains a recognized
+injection, approval, or design recommendation, the canonical rendering withholds
+that text as in Phase 3.1. Existing citation, numeric, semantic, coverage,
+prompt-injection, and engineering-decision checks remain active.
+
+| Violation | Meaning |
+| --- | --- |
+| `UNGROUNDED_FREE_TEXT` | The claim has no `template_id`. |
+| `UNSUPPORTED_CLAIM_TEMPLATE` | The template ID is unknown or malformed. |
+| `TEMPLATE_SECTION_MISMATCH` | The template is not approved for that section. |
+| `TEMPLATE_EVIDENCE_MISMATCH` | The cited anchors do not match the template's evidence requirements. |
+| `TEMPLATE_NOT_APPLICABLE` | The recorded evidence does not satisfy the template's condition. |
+| `TEMPLATE_TEXT_MISMATCH` | The supplied text differs in any way from the canonical rendering. |
+
+Any such violation rejects the entire explanation as `REJECTED_UNGROUNDED`.
+
+### Emitting structured claims from a provider
+
+A local provider, or an explicitly authorized external provider, may select,
+order, and, where a template permits multiple citations, group approved claims.
+It cannot supply its own slot values or add prose.
+
+```python
+from gk_guardian.explanation_models import extract_evidence_catalog
+from gk_guardian.explanation_templates import render_template_claim
+
+catalog = extract_evidence_catalog(report)
+claim = render_template_claim(
+    "metric_evidence_summary", "evidence", ("metric:0:0",), catalog
+)
+payload = claim.to_dict()
+```
+
+The provider can also omit the rendered text:
+
+```json
+{
+  "section": "evidence",
+  "template_id": "metric_evidence_summary",
+  "evidence_refs": ["metric:0:0"]
+}
+```
+
+If the provider omits `text`, Guardian renders the approved text locally.
+Alternatively, the provider may include `text` exactly as rendered. Supplied
+text that is empty, paraphrased, extended, or otherwise different is rejected.
+The complete response must still contain the report fingerprint, verdict,
+assessment axes, data origin, and all required findings and caveats.
+
+The prompt bundle includes the static `template_catalog`, also included in the
+system message. Unredacted bundles include `available_template_claims` inside
+the fenced untrusted data, listing rendered single-anchor claims for that report.
+Redacted bundles omit those rendered claims; a provider using a redacted bundle
+can return template selections without text.
+
+This is an intentional migration from Phase 3.1: providers that previously
+returned claims without `template_id` must now select approved templates.
+Default verification output, external AI authorization, and output overwrite
+guards are unchanged.
+
 ## Limitations
 
 - Guardian includes no LLM, model download, or network integration. External
   providers are responsible for their own security, privacy, and timeouts.
   Provider isolation protects the report from ordinary mutations; it is not a
   security sandbox for malicious in-process Python code.
-- The grounding validator checks structure, citations, required caveats,
-  structured assertions, numeric consistency, and recognized contradictory
-  phrases. It does not prove the meaning of arbitrary open-ended prose.
-  Unsupported paraphrases, other languages, or subtle implications can pass
-  or be rejected incorrectly. Human review remains required.
+- The grounding validator accepts only exact renderings of approved templates
+  bound to the cited evidence. This restricts provider-generated wording to a
+  fixed set of statements; providers can still choose which claims to emphasize
+  and how to order them, subject to the existing coverage requirements.
+- Approved templates reproduce information recorded in the deterministic report.
+  They do not independently establish that the underlying input data is true.
+  Recorded identifiers or messages can contain misleading wording that the
+  existing neutralization checks do not recognize. Human review remains required.
 - Anchor IDs are positional and should only be used with the report from which
   they were extracted.
 - An explanation cannot establish evidence completeness that the verifier did

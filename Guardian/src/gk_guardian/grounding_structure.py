@@ -79,11 +79,15 @@ def _claim_mapping(value: Any) -> dict[str, Any]:
             "text": value.text,
             "evidence_refs": value.evidence_refs,
             "assertions": value.assertions,
+            "template_id": value.template_id,
         }
     if type(value) is not dict:
         raise ValueError("claim must be an object")
     required = {"section", "text", "evidence_refs"}
-    if not required.issubset(value) or set(value) - required - {"assertions"}:
+    # A structured selection may omit text entirely; Guardian then renders it.
+    if "text" not in value and type(value.get("template_id")) is str:
+        required = {"section", "evidence_refs"}
+    if not required.issubset(value) or set(value) - required - {"assertions", "template_id"}:
         raise ValueError("claim has missing or unknown fields")
     return value
 
@@ -91,11 +95,30 @@ def _claim_mapping(value: Any) -> dict[str, Any]:
 def _parse_claim(value: Any, index: int, violations: list[GroundingViolation]) -> ExplanationClaim | None:
     try:
         data = _claim_mapping(value)
-        section, text = data["section"], data["text"]
+        section = data["section"]
         if not is_text(section) or section not in SECTIONS:
             raise ValueError("claim section is invalid")
-        if not is_text(text):
+        text = data.get("text", "")
+        # An unresolved selection remains empty after normalization and is
+        # rejected by template validation; explicitly supplied empty text is invalid.
+        unresolved = (
+            type(value) is ExplanationClaim
+            and type(text) is str
+            and text == ""
+            and type(value.template_id) is str
+        )
+        if "text" in data and not unresolved and not is_text(text):
             raise ValueError("claim text must be a non-empty printable string")
+        template_id = data.get("template_id")
+        if template_id is not None and type(template_id) is not str:
+            violations.append(
+                GroundingViolation(
+                    "UNSUPPORTED_CLAIM_TEMPLATE",
+                    "Claim template_id must be an approved template identifier.",
+                    index,
+                )
+            )
+            template_id = ""
         refs = data["evidence_refs"]
         if type(refs) not in (list, tuple):
             raise ValueError("evidence_refs must be a list or tuple")
@@ -111,7 +134,11 @@ def _parse_claim(value: Any, index: int, violations: list[GroundingViolation]) -
         if type(assertions) not in (list, tuple):
             raise ValueError("assertions must be a list or tuple")
         return ExplanationClaim(
-            section, text, tuple(refs), tuple(_assertion(a) for a in assertions)
+            section,
+            text,
+            tuple(refs),
+            tuple(_assertion(a) for a in assertions),
+            template_id=template_id,
         )
     except (ValueError, TypeError, AttributeError) as exc:
         violations.append(GroundingViolation("MALFORMED_CLAIM", str(exc), index))

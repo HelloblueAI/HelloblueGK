@@ -44,7 +44,9 @@ from gk_guardian.explanation_models import (
     GroundedExplanation,
     extract_evidence_catalog,
 )
+from gk_guardian.explanation_templates import render_template_claim
 from gk_guardian.grounding import validate_explanation_grounding
+from gk_guardian.grounding_text import check_numbers
 
 GUARDIAN = Path(__file__).resolve().parents[1]
 DEMO = GUARDIAN / "examples" / "external_steel_beam"
@@ -71,6 +73,16 @@ def _append(text: str, *refs: str, assertions: tuple[ClaimAssertion, ...] = ()) 
             e, claims=e.claims + (ExplanationClaim("evidence", text, tuple(refs), assertions),)
         )
     )
+
+
+def _template_provider(template_id: str, section: str, ref: str) -> MockProvider:
+    class TemplateProvider(MockProvider):
+        def generate(self, report: Any, evidence_catalog: Any) -> Any:
+            base = DeterministicOfflineExplainer().generate(report, evidence_catalog)
+            claim = render_template_claim(template_id, section, (ref,), evidence_catalog)
+            return replace(base, claims=base.claims + (claim,))
+
+    return TemplateProvider(lambda e: e)
 
 
 class ExplanationTestCase(unittest.TestCase):
@@ -275,8 +287,13 @@ class TestOfflineExplanations(ExplanationTestCase):
         self.assertIn("Evidence:", markdown)
 
     def test_markdown_escapes_provider_markup(self) -> None:
-        provider = _append("<script>alert('x')</script> [link](target)", "verdict")
-        result = explain_verification_report(self.good, provider)
+        markup = "<script>alert('x')</script> [link](target)"
+        self.rejected(self.good, _append(markup, "verdict"), "UNGROUNDED_FREE_TEXT")
+        benchmark = replace(self.good.benchmarks[0], name=markup)
+        report = replace(self.good, benchmarks=[benchmark] + list(self.good.benchmarks[1:]))
+        result = explain_verification_report(
+            report, _template_provider("benchmark_status", "evidence", "benchmark:0")
+        )
         self.assertEqual(result.status, "GROUNDED", result.violations)
         markdown = render_explanation_markdown(result)
         self.assertNotIn("<script>", markdown)
@@ -298,7 +315,7 @@ class TestOfflineExplanations(ExplanationTestCase):
 
 class TestAdversarialProviders(ExplanationTestCase):
     def test_valid_external_provider_and_serialized_payloads(self) -> None:
-        provider = _append("The recorded values agree within the stated tolerance.", "metric:0:0")
+        provider = _template_provider("metric_agreement", "evidence", "metric:0:0")
         self.assertIsInstance(provider, ExplanationProvider)
         explanation = self.grounded(self.good, provider)
         for payload in (explanation.to_dict(), json.dumps(explanation.to_dict())):
@@ -376,8 +393,17 @@ class TestAdversarialProviders(ExplanationTestCase):
 
     def test_hash_must_cite_its_artifact(self) -> None:
         digest = self.good.artifacts[0].actual_sha256
-        self.grounded(self.good, _append(f"SHA-256={digest}", "artifact:0"))
-        self.grounded(self.good, _append(f"SHA-256={digest[:12]}", "artifact:0"))
+        full = self.grounded(
+            self.good, _template_provider("artifact_hash", "evidence", "artifact:0")
+        )
+        short = self.grounded(
+            self.good, _template_provider("artifact_hash_prefix", "evidence", "artifact:0")
+        )
+        self.assertEqual(full.claims[-1].text, f"SHA-256={digest}")
+        self.assertEqual(short.claims[-1].text, f"SHA-256={digest[:12]}")
+        self.rejected(
+            self.good, _append(f"SHA-256={digest}", "artifact:0"), "UNGROUNDED_FREE_TEXT"
+        )
         self.rejected(self.good, _append(f"SHA-256={digest}", "verdict"), "UNCITED_EVIDENCE")
 
     def test_missing_citations(self) -> None:
@@ -441,6 +467,12 @@ class TestAdversarialProviders(ExplanationTestCase):
 
     def test_exact_and_rounded_numeric_values_are_accepted(self) -> None:
         metric = self.good.benchmarks[0].metrics[0]
+        cited = [a for a in extract_evidence_catalog(self.good) if a.anchor_id == "metric:0:0"]
+        canonical = self.grounded(
+            self.good, _template_provider("metric_evidence_summary", "evidence", "metric:0:0")
+        )
+        self.assertIn("measured=24", canonical.claims[-1].text)
+        self.assertIn("tolerance=0.5000%", canonical.claims[-1].text)
         for text in (
             f"measured={metric.measured} MPa",
             "measured=24 MPa",
@@ -448,7 +480,11 @@ class TestAdversarialProviders(ExplanationTestCase):
             "tolerance=0.005",
         ):
             with self.subTest(text=text):
-                self.grounded(self.good, _append(text, "metric:0:0"))
+                # The defense-in-depth numeric checker still recognizes these values,
+                # but standalone noncanonical prose is no longer an accepted claim.
+                claim = ExplanationClaim("evidence", text, ("metric:0:0",))
+                self.assertEqual(check_numbers(claim, cited, 0), [])
+                self.rejected(self.good, _append(text, "metric:0:0"), "UNGROUNDED_FREE_TEXT")
 
     def test_suppressed_findings(self) -> None:
         report = verify_report_data(None)
@@ -718,6 +754,7 @@ class TestExplanationCLI(ExplanationTestCase):
             {
                 "verification_report",
                 "evidence_catalog",
+                "template_catalog",
                 "grounding_rules",
                 "required_caveats",
                 "response_schema",

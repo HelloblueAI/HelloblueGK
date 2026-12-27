@@ -233,7 +233,9 @@ def neutralize_claim(claim: ExplanationClaim, catalog: tuple[EvidenceAnchor, ...
         )
     if text == claim.text and assertions == claim.assertions:
         return claim
-    return ExplanationClaim(claim.section, text, claim.evidence_refs, assertions)
+    return ExplanationClaim(
+        claim.section, text, claim.evidence_refs, assertions, template_id=claim.template_id
+    )
 
 
 def _walk(value: Any, path: str = "$") -> Iterator[tuple[str, str]]:
