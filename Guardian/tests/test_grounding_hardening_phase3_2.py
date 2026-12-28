@@ -504,7 +504,8 @@ class TestLegitimateTemplates(HardeningCase):
                             return json.dumps(base)
 
                     result = explain_verification_report(
-                        report, SelectingProvider(), allow_external_ai=external
+                        report, SelectingProvider(), allow_external_ai=external,
+                        trusted_local_providers=(SelectingProvider,),
                     )
                     self.assertEqual(result.status, "GROUNDED", result.violations)
                     assert result.explanation is not None

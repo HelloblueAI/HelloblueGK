@@ -217,7 +217,7 @@ class TestRecordedDataSafety(ReliabilityCase):
         report = verify_report_data(payload(name, metric="metric's value"))
         explanation = self.assert_grounded(report)
         benchmark = next(c for c in explanation.claims if c.template_id == "benchmark_status")
-        expected = "Benchmark 'beam\\' (case \\\"A\\\") \\\\ end' passed independent verification."
+        expected = "Benchmark 'beam\\' (case \\\"A\\\") \\\\ end' has metric checks that did not pass; verification remains unconfirmed; auditor acceptance criteria are unavailable for this benchmark (overall report: INCOMPLETE_EVIDENCE)."
         self.assertEqual(benchmark.text, expected)
         metric = next(c for c in explanation.claims if c.template_id == "metric_evidence_summary")
         self.assertIn("metric 'metric\\'s value'", metric.text)
@@ -229,7 +229,7 @@ class TestRecordedDataSafety(ReliabilityCase):
         benchmark = next(c for c in explanation.claims if c.template_id == "benchmark_status")
         self.assertEqual(
             benchmark.text,
-            f"Benchmark '{RECORDED_WITHHELD}' passed independent verification.",
+            f"Benchmark '{RECORDED_WITHHELD}' has metric checks that did not pass; verification remains unconfirmed; auditor acceptance criteria are unavailable for this benchmark (overall report: INCOMPLETE_EVIDENCE).",
         )
 
     def test_slot_neutralization_preserves_finding_code_and_error(self) -> None:
@@ -269,12 +269,15 @@ class TestRecordedDataSafety(ReliabilityCase):
         for name in (*UNSUPPORTED, "x" * 129, "provider\u202e"):
             with self.subTest(name=name):
                 provider = LocalProvider(explanation, name)
-                result = explain_verification_report(self.good, provider)
+                result = explain_verification_report(self.good, provider, trusted_local_providers=(LocalProvider,))
                 self.assertEqual(result.status, "REJECTED_UNGROUNDED")
                 self.assertEqual([v.code for v in result.violations], ["MALFORMED_PROVIDER"])
                 self.assertEqual(provider.calls, 0)
                 self.assertNotIn(name, render_explanation_markdown(result))
-        accepted = explain_verification_report(self.good, LocalProvider(explanation, "company-explainer"))
+        accepted = explain_verification_report(
+            self.good, LocalProvider(explanation, "company-explainer"),
+            trusted_local_providers=(LocalProvider,),
+        )
         self.assertEqual(accepted.status, "GROUNDED", accepted.violations)
         forged = replace(accepted, provider_name=UNSUPPORTED[0])
         self.assertNotIn(UNSUPPORTED[0], render_explanation_markdown(forged))
@@ -430,7 +433,8 @@ class TestCoverageAndLimits(ReliabilityCase):
             self.good, " " * (MAX_EXPLANATION_JSON_CHARS + 1), "EXPLANATION_LIMIT_EXCEEDED"
         )
         result = explain_verification_report(
-            self.good, LocalProvider(replace(explanation, claims=cases[0]))
+            self.good, LocalProvider(replace(explanation, claims=cases[0])),
+            trusted_local_providers=(LocalProvider,),
         )
         self.assertEqual(result.status, "REJECTED_UNGROUNDED")
 

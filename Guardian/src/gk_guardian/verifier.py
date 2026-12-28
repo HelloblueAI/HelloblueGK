@@ -129,6 +129,8 @@ def _policy_identity(policy: EvidencePolicy | None) -> tuple[str | None, str | N
         data = asdict(policy)
         data.pop("policy_sha256", None)
         data.pop("source_path", None)
+        if data.get("max_residual") is None:
+            data.pop("max_residual", None)
         try:
             digest = canonical_policy_sha256(data)
         except (TypeError, ValueError, RecursionError):

@@ -10,7 +10,7 @@ import re
 from typing import Any, Literal
 
 from .models import GuardianReport
-from .numeric_precision import errors_disagree
+from .numeric_precision import errors_disagree, format_pair
 
 # Guardian's existing authoritative report type.
 VerificationReport = GuardianReport
@@ -378,21 +378,144 @@ def _error_mismatch(metric: Any) -> bool:
     return any("relative_error" in str(issue) for issue in metric.issues)
 
 
+def _comparison_pair(left: Any, right: Any, *, percent: bool = False) -> tuple[str, str]:
+    def numeric(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    try:
+        if (left is None or numeric(left)) and (right is None or numeric(right)):
+            a, b = format_pair(
+                None if left is None else float(left),
+                None if right is None else float(right),
+                percent=percent,
+            )
+            return ("unavailable" if left is None else a, "unavailable" if right is None else b)
+    except (OverflowError, ValueError):
+        pass
+    return format_number(left), format_number(right)
+
+
+def _typed_metric_summary(m: Any) -> str:
+    mode = m.comparison_mode
+    c = m.comparison if isinstance(m.comparison, dict) else {}
+    owner = "auditor" if m.acceptance_source == "auditor" else "recorded"
+    measured = format_number(m.measured)
+    if mode in ("upper_bound", "lower_bound"):
+        label = mode.replace("_", " ")
+        measured, bound = _comparison_pair(m.measured, c.get(mode))
+        if "exact_measured" in c and f"exact_{mode}" in c:
+            measured, bound = str(c["exact_measured"]), str(c[f"exact_{mode}"])
+        relation = "<=" if mode == "upper_bound" else ">="
+        return (
+            f"measured={measured}, comparison={mode}, "
+            f"required: measured {relation} {owner} {label} {bound}"
+        )
+    if mode == "margin_of_safety":
+        margin, minimum = _comparison_pair(c.get("margin_of_safety"), c.get("min_margin_of_safety"))
+        return (
+            f"measured={measured}, comparison=margin_of_safety, "
+            f"{owner} allowable={format_number(c.get('allowable'))}, "
+            f"safety_factor={format_number(c.get('safety_factor'))}, "
+            f"margin_of_safety={margin}, required minimum margin={minimum}"
+        )
+    if mode == "direct_error":
+        error = c.get("error", m.recomputed_relative_error)
+        maximum = c.get("max_error", m.tolerance)
+        error_text, maximum_text = _comparison_pair(error, maximum, percent=True)
+        return (
+            f"comparison=direct_error, error={error_text}, "
+            f"required: error <= {owner} maximum error {maximum_text}"
+        )
+    return (
+        f"measured={measured}, comparison=unrecognized, "
+        "acceptance criterion=unavailable"
+    )
+
+
+def _benchmarks_with_problems(report: VerificationReport) -> set[str]:
+    names = {b.name for b in report.benchmarks}
+    problems: set[str] = set()
+    for finding in (*report.failed, *report.missing):
+        subject = str(finding.subject)
+        candidates = [subject]
+        if subject.startswith("artifacts."):
+            candidates.append(subject[len("artifacts."):])
+        for candidate in candidates:
+            if candidate in names:
+                problems.add(candidate)
+            start = candidate.find(".")
+            while start != -1:
+                prefix = candidate[:start]
+                if prefix in names:
+                    problems.add(prefix)
+                start = candidate.find(".", start + 1)
+    for artifact in report.artifacts:
+        if artifact.status != "pass":
+            problems.add(artifact.benchmark)
+    return problems
+
+
+def _benchmark_description(report: VerificationReport, b: Any, problems: set[str]) -> str:
+    failed_metric = any(not m.passed for m in b.metrics)
+    missing_criteria = (
+        report.acceptance_criteria_source != "auditor"
+        or any(m.acceptance_source != "auditor" for m in b.metrics)
+    )
+    local_problem = b.name in problems or b.contradicts_claimed_ok
+    if (
+        report.verdict == "VERIFIED_REQUIRES_HUMAN_REVIEW"
+        and b.independent_ok
+        and b.metrics
+        and not failed_metric
+        and not missing_criteria
+        and not local_problem
+    ):
+        return "passed independent verification"
+    if not b.independent_ok:
+        numerical = "failed its numerical checks"
+    elif failed_metric:
+        numerical = "has metric checks that did not pass"
+    elif not b.metrics:
+        numerical = "has no metric checks"
+    else:
+        numerical = "has passing numerical checks"
+    reason = ""
+    if missing_criteria:
+        reason = "; auditor acceptance criteria are unavailable for this benchmark"
+    elif local_problem:
+        reason = "; this benchmark has failed or missing evidence checks"
+    verdict = (
+        report.verdict
+        if report.verdict in (
+            "VERIFIED_REQUIRES_HUMAN_REVIEW", "FAILED", "INCOMPLETE_EVIDENCE"
+        )
+        else "unknown"
+    )
+    return f"{numerical}; verification remains unconfirmed{reason} (overall report: {verdict})"
+
+
 def _benchmark_anchors(report: VerificationReport) -> list[EvidenceAnchor]:
     anchors: list[EvidenceAnchor] = []
+    problems = _benchmarks_with_problems(report)
     for i, b in enumerate(report.benchmarks):
-        status = "passed" if b.independent_ok else "failed"
+        description = _benchmark_description(report, b, problems)
+        scope = (
+            {}
+            if description == "passed independent verification"
+            else {"verification_description": description}
+        )
         anchors.append(
             make_anchor(
                 f"benchmark:{i}",
                 "benchmark",
-                f"Benchmark '{b.name}' {status} independent verification.",
+                f"Benchmark '{b.name}' {description}.",
                 benchmark_id=b.name,
                 solver=b.solver,
                 solver_version=b.solver_version,
                 independent_ok=b.independent_ok,
                 claimed_ok=b.claimed_ok,
                 contradicts_claimed_ok=b.contradicts_claimed_ok,
+                **scope,
             )
         )
         for j, m in enumerate(b.metrics):
@@ -401,12 +524,19 @@ def _benchmark_anchors(report: VerificationReport) -> list[EvidenceAnchor]:
             error_text, tolerance_text = format_error_comparison(
                 m.recomputed_relative_error, m.tolerance
             )
-            statement = (
-                f"For benchmark '{b.name}', metric '{m.metric}' (unit: '{unit}'), "
+            values = (
                 f"measured={format_number(m.measured)}, "
                 f"analytical={format_number(m.analytical)}, "
                 f"recomputed_error={error_text}, "
-                f"tolerance={tolerance_text}; the independent check {check}."
+                f"tolerance={tolerance_text}"
+            )
+            typed: dict[str, Any] = {}
+            if m.comparison_mode != "equality":
+                values = _typed_metric_summary(m)
+                typed = {"comparison_mode": m.comparison_mode, "comparison_summary": values}
+            statement = (
+                f"For benchmark '{b.name}', metric '{m.metric}' (unit: '{unit}'), "
+                f"{values}; the independent check {check}."
             )
             anchors.append(
                 make_anchor(
@@ -423,6 +553,7 @@ def _benchmark_anchors(report: VerificationReport) -> list[EvidenceAnchor]:
                     tolerance=m.tolerance,
                     passed=m.passed,
                     error_mismatch=_error_mismatch(m),
+                    **typed,
                 )
             )
     return anchors

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import math
 from typing import Any
 
+from .numeric_precision import exact_decimal
 from .models import Finding, NormalizedBenchmark, NormalizedEvidenceInput
 from .units import canonical_unit, infer_unit_from_key, units_equivalent
 
@@ -144,23 +145,173 @@ def _record_findings(
     return out
 
 
+def _uncertainty_records(
+    payload: Mapping[str, Any], bench: NormalizedBenchmark
+) -> list[tuple[str, Mapping[str, Any], bool]]:
+    roots: list[tuple[str, Any, bool]] = [
+        (bench.name, bench.raw, False),
+        (f"{bench.name}.details", bench.details, False),
+        ("report", payload, True),
+        ("report.details", payload.get("details"), True),
+        ("report.environment", payload.get("environment"), True),
+    ]
+    out: list[tuple[str, Mapping[str, Any], bool]] = []
+    seen: set[int] = set()
+
+    def add(subject: str, record: Any, shared: bool) -> None:
+        if isinstance(record, Mapping) and id(record) not in seen:
+            seen.add(id(record))
+            out.append((subject, record, shared))
+
+    for subject, record, shared in roots:
+        add(subject, record, shared)
+        if isinstance(record, Mapping):
+            for nested_name in ("instrument", "calibration"):
+                add(f"{subject}.{nested_name}", record.get(nested_name), shared)
+    return out
+
+
+def _same_uncertainty_field(name: str, left: Any, right: Any) -> bool:
+    if name == "unit":
+        return units_equivalent(left, right) or left == right
+    if name in ("value", "confidence_level") and _finite(left) and _finite(right):
+        try:
+            return exact_decimal(left) == exact_decimal(right)
+        except (ValueError, OverflowError):
+            return False
+    return bool(left == right)
+
+
+def _conflict(subject: str, metric: str | None, field_name: str, previous: str) -> Finding:
+    target = f" for metric '{metric}'" if metric is not None else ""
+    return _fail(
+        f"{subject}.uncertainty",
+        f"Conflicting uncertainty '{field_name}'{target} in '{previous}' and '{subject}'. "
+        "All recorded uncertainty declarations for the same measurement must agree.",
+        "CONFLICTING_MEASUREMENT_UNCERTAINTY",
+    )
+
+
+_Declaration = tuple[str, str | None, dict[str, Any], bool]
+
+
+def _declarations(
+    records: list[tuple[str, Mapping[str, Any], bool]],
+) -> tuple[list[_Declaration], list[Finding]]:
+    declarations: list[_Declaration] = []
+    findings: list[Finding] = []
+    sibling = {
+        "unit": "uncertainty_unit",
+        "uncertainty_type": "uncertainty_type",
+        "confidence_level": "confidence_level",
+    }
+    for subject, record, shared in records:
+        for key in UNCERTAINTY_KEYS:
+            if key not in record:
+                continue
+            for metric, entry in entries(record[key]):
+                data: dict[str, Any] = dict(entry) if isinstance(entry, Mapping) else {"value": entry}
+                for name, outer in sibling.items():
+                    if outer not in record:
+                        continue
+                    if name in data and not _same_uncertainty_field(name, data[name], record[outer]):
+                        findings.append(_conflict(f"{subject}.{key}", metric, name, f"{subject}.{outer}"))
+                    else:
+                        data.setdefault(name, record[outer])
+                declarations.append((f"{subject}.{key}", metric, data, shared))
+    return declarations, findings
+
+
+def _compare_group(
+    bench: NormalizedBenchmark, metric: str | None, group: list[_Declaration]
+) -> list[Finding]:
+    findings: list[Finding] = []
+    first: dict[str, tuple[str, Any]] = {}
+    for subject, _, data, _ in group:
+        for name in ("value", "unit", "uncertainty_type", "confidence_level"):
+            if name not in data:
+                continue
+            value = data[name]
+            if name not in first:
+                first[name] = (subject, value)
+                continue
+            previous, expected = first[name]
+            if not _same_uncertainty_field(name, expected, value):
+                findings.append(_conflict(subject, metric, name, previous))
+                return findings
+    return findings
+
+
+def _cross_record_conflicts(
+    payload: Mapping[str, Any], bench: NormalizedBenchmark
+) -> list[Finding]:
+    declarations, findings = _declarations(_uncertainty_records(payload, bench))
+    if not declarations:
+        return findings
+    metrics = _metrics(bench)
+    local_metrics = {
+        metric for _, metric, _, shared in declarations
+        if metric is not None and not shared
+    }
+    targets = set(metrics) | local_metrics
+    scalars = [d for d in declarations if d[1] is None]
+    mapped: dict[str, list[_Declaration]] = {}
+    for declaration in declarations:
+        metric = declaration[1]
+        if metric is not None and (metric in targets or not metrics):
+            mapped.setdefault(metric, []).append(declaration)
+    if not targets:
+        targets.update(mapped)
+    if not targets:
+        return findings + _compare_group(bench, None, scalars)
+    for metric in sorted(targets, key=str):
+        group = scalars + mapped.get(metric, [])
+        if len(group) > 1:
+            findings.extend(_compare_group(bench, metric, group))
+    return findings
+
+
+def _scalar_uncertainty(value: Any) -> bool:
+    if isinstance(value, Mapping):
+        value = value.get("value")
+    return _finite(value) and value >= 0
+
+
 def _coverage(
     payload: Mapping[str, Any], bench: NormalizedBenchmark, policy: Any, physical: bool
 ) -> list[Finding]:
     """A per-metric uncertainty mapping must cover every metric when uncertainty is required."""
     if not physical or policy is None or getattr(policy, "require_physical_uncertainty", False) is not True:
         return []
-    records = [bench.raw, bench.details, payload]
+    records = _uncertainty_records(payload, bench)
+    primary = {
+        id(record)
+        for record in (bench.raw, bench.details, payload, payload.get("details"))
+        if isinstance(record, Mapping)
+    }
+    metrics = _metrics(bench)
+    scalar_present = any(
+        key in record and _scalar_uncertainty(record[key])
+        for _, record, _ in records
+        for key in UNCERTAINTY_KEYS
+    )
     mapped: list[Mapping[str, Any]] = []
-    for record in records:
+    for _, record, _ in records:
         for key in UNCERTAINTY_KEYS:
-            if key not in record:
+            value = record.get(key)
+            if not isinstance(value, Mapping) or "value" in value:
                 continue
-            value = record[key]
-            if isinstance(value, Mapping) and "value" not in value:
-                mapped.append(value)
-            else:
-                return []
+            # Instrument, calibration, and environment records may describe
+            # channels or sensors rather than benchmark metrics. Such a mapping
+            # does not replace an otherwise valid scalar uncertainty.
+            if (
+                id(record) not in primary
+                and value
+                and scalar_present
+                and not any(metric in value for metric in metrics)
+            ):
+                continue
+            mapped.append(value)
     if not mapped:
         return []
     missing = sorted(
@@ -198,5 +349,6 @@ def check_uncertainty_details(
                 if isinstance(nested, Mapping):
                     out.extend(_record_findings(bench, nested, f"{subject}.{nested_name}"))
         physical = benchmark_evidence_type(bench, data) in ("physical_measurement", "hybrid")
+        out.extend(_cross_record_conflicts(payload, bench))
         out.extend(_coverage(payload, bench, policy, physical))
     return dedupe(out)

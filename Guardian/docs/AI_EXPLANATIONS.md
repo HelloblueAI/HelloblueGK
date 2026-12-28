@@ -164,7 +164,7 @@ def integrate_with_authorization(call_model):
     )
 ```
 
-The first integration call above is blocked because it does not authorize external transmission. For a genuinely local model, declare `is_external = False` instead.
+The first integration call above is blocked because it does not authorize external transmission. For a genuinely local custom model, declare `is_external = False` and pass the provider's exact class in `trusted_local_providers=(CompanyExplainer,)` to `explain_verification_report`.
 
 A provider may return a `GroundedExplanation`, an equivalent dictionary, or a
 JSON string. All go through the same validator.
@@ -200,13 +200,17 @@ External AI processing is disabled by default. Guardian itself makes no network
 calls.
 
 - The built-in `DeterministicOfflineExplainer` runs locally.
-- Every other provider is treated as external unless it explicitly declares
-  local processing with `is_external = False` or
-  `requires_external_transmission = False`.
-- If either attribute indicates external transmission, or either attribute is
-  not a boolean, the provider is treated as external. Conflicting declarations
-  therefore fail closed. A subclass of the built-in explainer must make its own
-  local declaration.
+- Only the exact built-in provider types listed in
+  `TRUSTED_LOCAL_PROVIDER_TYPES` are trusted as local by default.
+- Every other provider is treated as external unless the caller explicitly lists
+  its exact class in the per-call `trusted_local_providers` argument. A
+  provider's own declaration, such as `is_external = False`, does not grant
+  trust. Subclasses are not included automatically. The operator is responsible
+  for confirming that an allowlisted provider processes data only locally.
+- If either `is_external` or `requires_external_transmission` indicates external
+  transmission, or either attribute is not a boolean, the provider is treated as
+  external even when its class is allowlisted. Conflicting declarations
+  therefore fail closed.
 - Before calling an external provider, the caller must pass
   `allow_external_ai=True` or
   `external_ai_config=ExternalAIConfig(allow_external_ai=True)` to
@@ -218,9 +222,8 @@ calls.
   variables or by content in an engineering report. An authorized response
   still goes through the same grounding validation.
 
-Existing Phase 3 integrations that use a genuinely local provider must now
-declare that provider as local. Previously, undeclared providers were called
-without this gate.
+Existing integrations that use a genuinely local custom provider must now pass
+that provider's class in `trusted_local_providers`.
 
 ```bash
 D=Guardian/examples/external_steel_beam
@@ -328,7 +331,7 @@ the benchmark, or that the component can withstand its intended service conditio
 
 ### Approved template catalog
 
-`explanation_templates.py` defines a finite catalog, currently version `3.3.0`.
+`explanation_templates.py` defines a finite catalog, currently version `3.4.0`.
 Each template specifies:
 
 - a unique `template_id`;
@@ -511,3 +514,21 @@ bundle.
 - Guardian scans only the data retained in the deterministic verification report.
   Some input fields, such as free-text metadata descriptions, are discarded by
   the existing verifier and are not included in explanations or prompt bundles.
+
+## Recorded identifiers and explanation scope
+
+Guardian withholds recognized approval, readiness, certification, and physical
+validation claims found in recorded identifiers, including common English
+paraphrases and a limited set of non-English phrases. Neutral labels such as
+`add_load` and standalone `approval_status` remain visible. This filtering is
+pattern-based: arbitrary paraphrases, coded language, and unrecognized languages
+can still appear in recorded data. The deterministic report remains authoritative,
+and a qualified human reviewer must inspect recorded identifiers before relying
+on an explanation.
+
+A benchmark is described as passing independent verification only when the
+overall report is `VERIFIED_REQUIRES_HUMAN_REVIEW` and that benchmark has auditor
+acceptance criteria with no failed or missing checks. Otherwise the explanation
+describes the benchmark's numerical checks and states the overall verdict.
+Typed metrics show the bound, margin of safety, or direct-error criterion used
+for their comparison.

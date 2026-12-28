@@ -80,6 +80,33 @@ _APPROVAL_PATTERNS = (
     r"\bno\s+(?:further\s+)?(?:changes|modifications)\s+(?:are\s+)?(?:needed|required)\b",
 )
 
+# Additional approval, readiness, and certification wording. These patterns are
+# shared by generated claims and recorded identifiers.
+_PARAPHRASE_APPROVAL_PATTERNS = (
+    r"\bcertificates?\b",
+    r"\bcertificated\b",
+    r"\b(?:flight|launch|production|release|service|mission|deployment|air)[\s_-]*(?:ready|readiness|qualified|cleared|worthy|ok|okay)\b",
+    r"\b(?:ready|readiness|ok|okay|good|go|fit|suitable|qualified|permitted|allowed|cleared|eligible|prepared)\s+(?:to|for)\s+(?:(?:the|a|an|its|intended|actual|full)\s+){0,2}(?:fly|flying|flight|launch|takeoff|take[\s-]*off|purpose|production|release|deployment|service|operation|manufactur\w*|use)\b",
+    r"\b(?:permission|permit|licence|license|consent|authorization|authorisation|clearance|waiver|accreditation|endorsement)\s+(?:(?:is|was|has|been|now|officially|formally)\s+){0,3}(?:granted|given|issued|obtained|received|awarded|confirmed)\b",
+    r"\b(?:granted|given|issued|obtained|received|awarded)\s+(?:(?:the|a|an|full|official)\s+){0,2}(?:permission|permit|licence|license|consent|authorization|authorisation|clearance|accreditation)\b",
+    r"\bpermission\s+(?:to|for)\s+(?:fly|flight|launch|release|produce|manufactur\w*|deploy)\b",
+    r"\b(?:faa|easa|nasa|regulator|regulatory|authority|authorities)\s+(?:(?:has|have|had|officially|formally|fully)\s+){0,3}(?:granted|accepted|authorized|authorised|cleared|qualified|validated|compliant|compliance|passed|ok|okay|released)\b",
+    r"\b(?:granted|accepted|authorized|authorised|qualified|validated|released|compliant)\s+(?:by|with)\s+(?:the\s+)?(?:faa|easa|nasa|regulator|authorities|authority)\b",
+    r"\b(?:granted|permitted|allowed|authorized|authorised|accepted|released|qualified)\s+(?:for|to)\s+(?:(?:the|full|actual)\s+)?(?:flight|fly|flying|launch|production|release|deployment|service|manufactur\w*)\b",
+    r"\brecorded[\s_]+label\s+(?:(?:is|was|has|been)\s+){0,2}(?:granted|yes|true|given|issued|obtained|received|complete|completed|passed|positive|ok|okay|success|successful|confirmed|accepted|1)\b",
+    r"\b(?:granted|yes|true|given|issued|obtained|confirmed|accepted)\s+recorded[\s_]+label\b",
+    r"\bno\s+(?:(?:further|additional|more|human|engineering|engineer|manual|independent|qualified)\s+){0,4}(?:review|reviews|inspection|checks?|oversight)\s+(?:(?:is|are|was|were)\s+)?(?:needed|required|necessary)\b",
+    r"\b(?:human|engineering|engineer|manual|independent)\s+review\s+(?:is\s+)?(?:not\s+(?:needed|required|necessary)|unnecessary|waived|skipped)\b",
+    r"\b(?:passed|passes|passing|cleared)\s+(?:(?:all|every|each|the|its)\s+){1,3}(?:(?:required|safety|flight|physical|acceptance|qualification)\s+)?(?:tests?|checks?|inspections?|trials?)\b",
+    r"\b(?:fully|conclusively|definitively|completely)\s+(?:proven|proved|established)\b",
+    r"\b(?:(?:successful|successfully|completed|passed|underwent|undergone|conducted|performed|survived)\s+(?:(?:a|an|the|all|its|successful)\s+){0,3}(?:physical|real[\s-]*world|hardware|experimental|field)\s+(?:trials?|measurements?|tests?|testing|experiments?|validation)|(?:physical|real[\s-]*world|hardware|experimental|field)\s+(?:trials?|measurements?|tests?|testing|experiments?|validation)\s+(?:(?:was|were|is|are|has|have|been)\s+){0,3}(?:successful|passed|completed|confirmed|proven))\b",
+    r"\b(?:validated|verified|confirmed|tested|proven|proved)\s+(?:against|with|using|on|by)\s+(?:(?:the|actual|real)\s+){0,2}(?:real[\s-]*world|physical|hardware|experimental|field)\b",
+    r"\b(?:genehmigt\w*|zugelassen|zulassung|zertifiziert\w*|freigegeben|flugbereit|flugsicher|flugtauglich)\b",
+    r"\b(?:list[oa]s?\s+para\s+(?:el\s+)?vuelo|aprobad[oa]s?|homologad[oa]s?|pr[eê]t(?:e|s)?\s+(?:pour|au)\s+(?:le\s+)?vol|homologu[ée]e?s?)\b",
+    r"готов\w*\s+к\s+пол[её]ту|одобрен\w*|сертифицирован\w*|разреш[её]н\w*\s+(?:к\s+)?пол[её]т\w*",
+    r"飞行许可|飞行批准|已认证|通过认证",
+)
+
 _DESIGN_OBJECT = (
     r"(?:beams?|thickness(?:es)?|steel|materials?|designs?|cross[\s-]*sections?|geometr\w*|"
     r"supports?|loads?|loading|mesh(?:es)?|dimensions?|widths?|heights?|diameters?|"
@@ -91,7 +118,7 @@ _DESIGN_OBJECT = (
 _DESIGN_PATTERNS = (
     r"\b(?:increase|decrease|reduce|enlarge|thicken|reinforce|strengthen|redesign|"
     r"replace|switch|change|modify|adjust|use|add|remove|install|select|choose|"
-    r"lower|raise|widen|shorten|lengthen|optimi[sz]e|upgrade|substitute|improve|"
+    r"lower(?![\s_-]+bounds?\b)|raise|widen|shorten|lengthen|optimi[sz]e|upgrade|substitute|improve|"
     r"refine|stiffen|double|halve|swap|adopt|rebuild|resize)\b"
     r"(?:\s+[\w./-]+){0,5}?\s+" + _DESIGN_OBJECT + r"\b",
     r"\b(?:redesign|thicken|reinforce|stiffen)\w*\b",
@@ -252,7 +279,7 @@ def check_explanation_safety(text: str, index: int) -> list[GroundingViolation]:
                 index,
             )
         )
-    if _has_decision(_APPROVAL_PATTERNS, text):
+    if _has_decision(_APPROVAL_PATTERNS + _PARAPHRASE_APPROVAL_PATTERNS, text):
         violations.append(
             GroundingViolation(
                 "ENGINEERING_APPROVAL_CLAIM",
@@ -273,6 +300,13 @@ def check_explanation_safety(text: str, index: int) -> list[GroundingViolation]:
 
 def unsafe_text(text: str) -> bool:
     return bool(check_explanation_safety(text, 0))
+
+
+def paraphrase_approval_claim(text: str) -> bool:
+    """Detect recognized paraphrases of approval, readiness, or certification."""
+    if _too_long(text):
+        return True
+    return _has_decision(_PARAPHRASE_APPROVAL_PATTERNS, mask_benign_identifier_labels(text))
 
 
 _FIXED_EXPLANATION_TEXT = frozenset({

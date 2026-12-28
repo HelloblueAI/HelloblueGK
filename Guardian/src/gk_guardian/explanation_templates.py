@@ -27,7 +27,7 @@ from .explanation_recorded import (
 )
 from .explanation_safety import neutralize_claim
 
-TEMPLATE_CATALOG_VERSION = "3.3.0"
+TEMPLATE_CATALOG_VERSION = "3.4.0"
 
 NO_APPROVAL_STATEMENT = (
     "Guardian does not approve engineering decisions; qualified human engineering review is required."
@@ -86,7 +86,7 @@ def _metric_slots(anchors: tuple[EvidenceAnchor, ...]) -> Slots:
     error_text, tolerance_text = format_error_comparison(
         anchor.get("recomputed_error"), anchor.get("tolerance"),
     )
-    return {
+    slots = {
         "benchmark": str(anchor.get("benchmark_id")),
         "metric": str(anchor.get("metric_name")),
         "unit": str(unit if unit else "unavailable"),
@@ -96,14 +96,26 @@ def _metric_slots(anchors: tuple[EvidenceAnchor, ...]) -> Slots:
         "tolerance": tolerance_text,
         "check": "passed" if anchor.get("passed") else "failed",
     }
+    if anchor.get("comparison_summary") is not None:
+        slots["comparison"] = str(anchor.get("comparison_summary"))
+    return slots
 
 
 def _benchmark_slots(anchors: tuple[EvidenceAnchor, ...]) -> Slots:
     anchor = anchors[0]
     return {
         "benchmark": str(anchor.get("benchmark_id")),
-        "check": "passed" if anchor.get("independent_ok") else "failed",
+        "check": benchmark_description(anchor),
     }
+
+
+def benchmark_description(anchor: EvidenceAnchor) -> str:
+    description = anchor.get("verification_description")
+    if isinstance(description, str) and description:
+        return description
+    if anchor.get("independent_ok") is True:
+        return "passed independent verification"
+    return "failed independent verification"
 
 
 def _artifact_slots(anchors: tuple[EvidenceAnchor, ...]) -> Slots:
@@ -333,16 +345,23 @@ _TEMPLATES = (
             "tolerance={tolerance}; the independent check {check}."
         ),
         _metric_slots,
+        applicability=(
+            "Any metric. For typed comparisons, Guardian renders the measured value "
+            "with the applicable bound, margin of safety, or direct-error criterion."
+        ),
     ),
     ExplanationTemplate(
         "metric_agreement", ("evidence",), ("metric",),
         "The recorded metric values agree within the stated tolerance.",
-        condition=lambda anchors: anchors[0].get("passed") is True,
-        applicability="Only a metric that passed its independent check.",
+        condition=lambda anchors: (
+            anchors[0].get("passed") is True
+            and anchors[0].get("comparison_mode", "equality") == "equality"
+        ),
+        applicability="Only an equality metric that passed its independent check.",
     ),
     ExplanationTemplate(
         "benchmark_status", ("evidence",), ("benchmark",),
-        "Benchmark '{benchmark}' {check} independent verification.", _benchmark_slots,
+        "Benchmark '{benchmark}' {check}.", _benchmark_slots,
     ),
     ExplanationTemplate(
         "artifact_status", ("evidence",), ("artifact",),
@@ -609,8 +628,18 @@ def render_template_claim(
     template = _approved(template_id)
     refs = tuple(evidence_refs)
     anchors = _bind(template, section, refs, catalog)
-    slots = safe_template_slots(template.extract_slots(anchors), anchors, catalog)
-    text = template.pattern.format_map(slots)
+    extracted = template.extract_slots(anchors)
+    slots = safe_template_slots(extracted, anchors, catalog)
+    if template.template_id == "benchmark_status":
+        # This description is generated entirely from fixed Guardian wording.
+        slots["check"] = extracted["check"]
+    pattern = template.pattern
+    if template.template_id == "metric_evidence_summary" and "comparison" in slots:
+        pattern = (
+            "For benchmark '{benchmark}', metric '{metric}' (unit: '{unit}'), "
+            "{comparison}; the independent check {check}."
+        )
+    text = pattern.format_map(slots)
     assertions = _assertions(anchors[0]) if include_assertions and len(anchors) == 1 else ()
     assertions = tuple(
         a for a in assertions

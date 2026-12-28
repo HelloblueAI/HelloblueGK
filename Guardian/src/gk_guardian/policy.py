@@ -67,6 +67,7 @@ KNOWN_POLICY_KEYS = frozenset(
         "optional_provenance_fields",
         "required_vv_activities",
         "require_solver_convergence",
+        "max_residual",
         "require_mesh_metadata",
         "require_physical_uncertainty",
         "require_spec_traceability",
@@ -140,6 +141,7 @@ class EvidencePolicy:
     require_physical_uncertainty: bool = False
     require_spec_traceability: bool = False
     expected_spec_sha256: Any = None
+    max_residual: float | None = None
 
 
 def _normalize_policy_rel_path(raw: str) -> str | None:

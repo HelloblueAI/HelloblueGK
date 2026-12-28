@@ -167,13 +167,35 @@ DESCRIPTIVE_TEMPLATES = {
 }
 
 
+# Human-review findings that leave verification incomplete or failed.
+BLOCKING_REVIEW_CODES = frozenset({
+    "MESH_CONVERGENCE_REVIEW_REQUIRED",
+    "NO_REQUIRED_EVIDENCE_POLICY",
+    "HUMAN_REVIEW_UNVERIFIED_POLICY_REQUIREMENT",
+    "HUMAN_REVIEW_CORRUPTED_INPUT",
+    "DIRECTORY_COMPLETENESS_RELAXED",
+})
+
+
+def _requires_finding_description(anchor: EvidenceAnchor) -> bool:
+    if anchor.kind != "finding":
+        return False
+    severity = anchor.get("severity")
+    if severity in ("failed", "missing"):
+        return True
+    code = anchor.get("code")
+    return code == "MESH_CONVERGENCE_REVIEW_REQUIRED" or (
+        severity == "human_review" and isinstance(code, str) and code in BLOCKING_REVIEW_CODES
+    )
+
+
 def required_descriptive_coverage(
     catalog: tuple[EvidenceAnchor, ...],
 ) -> list[dict[str, Any]]:
     """List evidence that must be described, rather than merely cited, by an explanation."""
     required: list[dict[str, Any]] = []
     for anchor in catalog:
-        finding = anchor.kind == "finding" and anchor.get("severity") in ("failed", "missing")
+        finding = _requires_finding_description(anchor)
         metric = anchor.kind == "metric" and anchor.get("passed") is not True
         axis = anchor.kind == "assessment" and anchor.get("axis") in AXES
         if finding or metric or axis:

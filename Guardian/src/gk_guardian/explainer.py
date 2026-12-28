@@ -149,9 +149,9 @@ class ExplanationProvider(Protocol):
     """Interface implemented by the offline explainer or a company-supplied provider.
 
     Providers may declare is_external and requires_external_transmission.
-    A non-built-in provider is treated as external unless it explicitly declares
-    itself local with is_external = False (or requires_external_transmission = False)
-    and declares no external transmission.
+    A non-built-in provider is treated as external unless the caller explicitly
+    allowlists its exact type for that call and the provider declares no external
+    transmission. A provider's own declaration never grants trust.
     """
 
     name: str
@@ -273,27 +273,30 @@ def _audit_claims(
     return claims
 
 
-def requires_external_ai_authorization(provider: Any) -> bool:
-    """Return True unless the provider is built in or explicitly declares local processing."""
+TRUSTED_LOCAL_PROVIDER_TYPES: tuple[type, ...] = (DeterministicOfflineExplainer,)
+
+
+def _valid_local_allowlist(value: Any) -> bool:
+    return (
+        type(value) in (tuple, list, frozenset, set)
+        and all(isinstance(item, type) for item in value)
+    )
+
+
+def requires_external_ai_authorization(
+    provider: Any,
+    trusted_local_providers: tuple[type, ...] | list[type] | frozenset[type] | set[type] = (),
+) -> bool:
+    """Return True unless the exact provider type is built in or explicitly allowlisted."""
     declared = declared_transmission(provider)
     if any(type(value) is not bool or value for value in declared):
         return True
-    if type(provider) is DeterministicOfflineExplainer:
+    provider_type = type(provider)
+    if any(provider_type is trusted for trusted in TRUSTED_LOCAL_PROVIDER_TYPES):
         return False
-    if isinstance(provider, DeterministicOfflineExplainer):
-        # A subclass must declare its own locality; it does not inherit trust
-        # from the built-in explainer because it may override generation.
-        names = ("is_external", "requires_external_transmission")
-        own = getattr(provider, "__dict__", {})
-        if any(name in own for name in names):
-            return False
-        for cls in type(provider).__mro__:
-            if cls is DeterministicOfflineExplainer:
-                break
-            if any(name in cls.__dict__ for name in names):
-                return False
+    if not _valid_local_allowlist(trusted_local_providers):
         return True
-    return not declared
+    return not any(provider_type is trusted for trusted in trusted_local_providers)
 
 
 class PromptBundleSizeError(ValueError):
@@ -469,6 +472,7 @@ def _provider_gate(
     selected: Any,
     allow_external_ai: bool,
     external_ai_config: ExternalAIConfig | None,
+    trusted_local_providers: Any = (),
 ) -> ExplanationResult | None:
     authorized = resolve_authorization(allow_external_ai, external_ai_config)
     if authorized is None:
@@ -477,8 +481,15 @@ def _provider_gate(
             "INVALID_EXTERNAL_AI_CONFIG",
             "External AI authorization must be an explicit boolean; no report data was passed.",
         )
+    if not _valid_local_allowlist(trusted_local_providers):
+        return _rejected(
+            "unknown",
+            "INVALID_LOCAL_PROVIDER_ALLOWLIST",
+            "The local provider allowlist must be a collection of provider classes; "
+            "no report data was passed.",
+        )
     try:
-        external = requires_external_ai_authorization(selected)
+        external = requires_external_ai_authorization(selected, trusted_local_providers)
     except Exception:
         external = True
     if external and not authorized:
@@ -506,10 +517,13 @@ def explain_verification_report(
     *,
     allow_external_ai: bool = False,
     external_ai_config: ExternalAIConfig | None = None,
+    trusted_local_providers: tuple[type, ...] | list[type] | frozenset[type] | set[type] = (),
 ) -> ExplanationResult:
     """Generate and independently validate an explanation without modifying the report."""
     selected = DeterministicOfflineExplainer() if provider is None else provider
-    blocked = _provider_gate(selected, allow_external_ai, external_ai_config)
+    blocked = _provider_gate(
+        selected, allow_external_ai, external_ai_config, trusted_local_providers
+    )
     if blocked is not None:
         return blocked
     provider_name = "unknown"

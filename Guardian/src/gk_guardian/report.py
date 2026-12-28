@@ -34,6 +34,20 @@ _PROTECTED_PATH_KEYS = frozenset(
         "result_path",
         "source_artifacts",
         "artifacts",
+        "artifact",
+        "artifact_path",
+        "spec_artifact",
+        "spec_artifacts",
+        "specification_artifact",
+        "specification_artifacts",
+        "spec_path",
+        "specification_path",
+        "spec_file",
+        "specification_file",
+        "input_specification",
+        "traceability_path",
+        "traceability_file",
+        "required_artifact_paths",
     }
 )
 
@@ -497,7 +511,17 @@ def check_output_path_safety(
                 f"'{artifacts_dir}'."
             )
 
-    for protected in collect_protected_evidence_paths(input_path, artifacts_dir=artifacts_dir):
+    protected_paths = collect_protected_evidence_paths(input_path, artifacts_dir=artifacts_dir)
+    if policy_path is not None:
+        protected_paths.extend(
+            _policy_evidence_paths(
+                policy_path,
+                input_path=input_path,
+                artifacts_dir=artifacts_dir,
+                metadata_path=metadata_path,
+            )
+        )
+    for protected in protected_paths:
         if target == protected or _same_existing_file(target, protected):
             raise UnsafeOutputPathError(
                 f"Refusing to write {label} '{output_path}': it resolves to evidence file '{protected}'."
@@ -516,6 +540,33 @@ def check_output_path_safety(
         raise UnsafeOutputPathError(
             f"Refusing to write {label} '{output_path}': {str(exc).removeprefix('Refusing to write output ')}"
         ) from exc
+
+
+def _policy_evidence_paths(
+    policy_path: str | Path,
+    *,
+    input_path: str | Path,
+    artifacts_dir: str | Path | None,
+    metadata_path: str | Path | None,
+) -> list[Path]:
+    """Protect specification and artifact paths declared by the auditor policy."""
+    policy = _read_protected_payload(policy_path)
+    if not isinstance(policy, Mapping):
+        return []
+    roots = [_resolved(input_path).parent, _resolved(policy_path).parent]
+    if artifacts_dir is not None:
+        roots.append(_resolved(artifacts_dir))
+    if metadata_path is not None:
+        roots.append(_resolved(metadata_path).parent)
+    protected: list[Path] = []
+    for raw in dict.fromkeys(_declared_evidence(policy)):
+        candidate = Path(raw)
+        if candidate.is_absolute():
+            _add_protected(candidate, protected)
+        else:
+            for root in dict.fromkeys(roots):
+                _add_protected(root / candidate, protected)
+    return protected
 
 
 def _check_metadata_safety(

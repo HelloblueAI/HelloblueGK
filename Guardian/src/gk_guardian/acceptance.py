@@ -10,7 +10,7 @@ import math
 from typing import Any
 
 from .models import Finding, NormalizedBenchmark
-from .numeric_precision import format_pair
+from .numeric_precision import ExactFloat, decimal_text, exact_decimal, exact_pair, format_pair
 from .units import (
     canonical_unit,
     infer_unit_from_key,
@@ -572,10 +572,19 @@ def exact_match_result(
     limits = [value for value in (tolerance, absolute_limit) if value is not None]
     if not limits or any(value != 0.0 for value in limits):
         return None
-    if measured == analytical:
+    try:
+        equal = exact_decimal(measured) == exact_decimal(analytical)
+        left, right = exact_pair(measured, analytical)
+    except (ValueError, OverflowError) as exc:
+        return False, [Finding(
+            code="CORRUPTED_MEASURED_VALUE",
+            category="failed",
+            subject=subject,
+            message=f"Metric '{key}' cannot be compared exactly: {exc}.",
+        )]
+    if equal:
         return True, []
-    difference = abs(measured - analytical)
-    left, right = format_pair(measured, analytical)
+    difference = abs(float(measured) - float(analytical))
     return False, [Finding(
         code="TOLERANCE_EXCEEDED",
         category="failed",
@@ -585,8 +594,16 @@ def exact_match_result(
             "a tolerance of 0 requires exact equality."
         ),
         details={
-            "measured": measured,
-            "analytical": analytical,
+            "measured": float(measured),
+            "analytical": float(analytical),
+            **(
+                {
+                    "exact_measured": decimal_text(measured),
+                    "exact_analytical": decimal_text(analytical),
+                }
+                if isinstance(measured, ExactFloat) or isinstance(analytical, ExactFloat)
+                else {}
+            ),
             **({"absolute_error": difference} if math.isfinite(difference) else {}),
             **({"tolerance": tolerance} if tolerance is not None else {}),
             **({"max_absolute_error": absolute_limit} if absolute_limit is not None else {}),

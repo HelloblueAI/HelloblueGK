@@ -212,11 +212,22 @@ def parse_finite_float(value: str) -> float:
         mantissa = re.split("[eE]", value, maxsplit=1)[0]
         if any(ch in "123456789" for ch in mantissa):
             raise InputSafetyError("Nonzero numeric value underflows to zero.")
-    return number
+    from .numeric_precision import preserve_decimal
+
+    try:
+        return preserve_decimal(number, value)
+    except ValueError as exc:
+        raise InputSafetyError(str(exc), "INPUT_LIMIT_EXCEEDED") from exc
 
 
 def _parse_int(value: str) -> int:
+    from .numeric_precision import bounded_decimal
+
     number = int(value)
+    try:
+        bounded_decimal(value)
+    except ValueError as exc:
+        raise InputSafetyError(str(exc), "INPUT_LIMIT_EXCEEDED") from exc
     try:
         float(number)
     except OverflowError as exc:
