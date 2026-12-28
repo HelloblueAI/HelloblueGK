@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from .numeric_precision import preserve_number
 from .units import canonical_unit, infer_unit_from_key, is_offset_temperature, suffix_problem, units_equivalent
 
 EQUALITY = "equality"
@@ -94,7 +95,14 @@ def _check_unit(metric: str, unit: Any, mode: str, label: str, errors: list[str]
 
 def _mode_values(mode: str, raw: Mapping[str, Any], label: str, errors: list[str]) -> dict[str, Any]:
     if mode in (UPPER_BOUND, LOWER_BOUND):
-        return {mode: _number(raw, mode, label, errors)}
+        value = _number(raw, mode, label, errors)
+        if value is not None:
+            try:
+                return {mode: preserve_number(raw[mode])}
+            except (ValueError, OverflowError) as exc:
+                errors.append(f"Policy field '{label}.{mode}' is invalid: {exc}.")
+                return {}
+        return {mode: value}
     if mode == MARGIN:
         return {
             "allowable": _number(raw, "allowable", label, errors, positive=True),

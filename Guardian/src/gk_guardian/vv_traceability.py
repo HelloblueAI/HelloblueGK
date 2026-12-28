@@ -16,6 +16,7 @@ from .evidence_consistency import (
     valid_calibration_date,
 )
 from .mesh_studies import check_mesh_studies
+from .solver_residuals import check_solver_residuals, parse_residual_policy
 from .uncertainty import OBJECT_FIELDS, object_qualifiers_valid
 from .models import (
     EVIDENCE_PHYSICAL,
@@ -33,7 +34,7 @@ VV_BOOLEAN_POLICY_FIELDS = (
     "require_physical_uncertainty",
     "require_spec_traceability",
 )
-VV_POLICY_FIELDS = ("required_vv_activities",) + VV_BOOLEAN_POLICY_FIELDS
+VV_POLICY_FIELDS = ("required_vv_activities", "max_residual") + VV_BOOLEAN_POLICY_FIELDS
 
 _RESIDUAL_KEYS = ("residual_norm", "residual", "final_residual", "residuals")
 _COUNT_KEYS = ("node_count", "element_count", "cell_count")
@@ -106,6 +107,7 @@ def parse_vv_policy(data: Mapping[str, Any], errors: list[str]) -> dict[str, Any
                 errors.append(f"Policy field '{key}' must be a boolean.")
             else:
                 out[key] = data[key]
+    out.update(parse_residual_policy(data, errors))
     return out
 
 
@@ -118,13 +120,18 @@ def vv_policy_errors(policy: Any) -> list[str]:
     data: dict[str, Any] = {"required_vv_activities": list(activities)}
     for key in VV_BOOLEAN_POLICY_FIELDS:
         data[key] = getattr(policy, key)
+    maximum = getattr(policy, "max_residual", None)
+    if maximum is not None:
+        data["max_residual"] = maximum
     parse_vv_policy(data, errors)
     return errors
 
 
 def has_vv_requirements(policy: Any) -> bool:
-    return bool(policy.required_vv_activities) or any(
-        getattr(policy, key) is True for key in VV_BOOLEAN_POLICY_FIELDS
+    return (
+        bool(policy.required_vv_activities)
+        or getattr(policy, "max_residual", None) is not None
+        or any(getattr(policy, key) is True for key in VV_BOOLEAN_POLICY_FIELDS)
     )
 
 
@@ -710,5 +717,6 @@ def verify_vv(
         out.extend(_activity_origin_check(bench, data, activity))
         out.extend(_required_activity(bench, activity, policy))
         out.extend(_policy_checks(payload, data, bench, policy))
+    out.extend(check_solver_residuals(payload, data, policy))
     out.extend(check_mesh_studies(payload))
     return dedupe(out)

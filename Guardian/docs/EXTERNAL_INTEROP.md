@@ -441,10 +441,26 @@ Regardless of policy, Guardian fails when the input explicitly records:
 | --- | --- |
 | `required_vv_activities` | Every benchmark must declare or inherit one of the listed V&V activities. |
 | `require_solver_convergence` | Every simulated benchmark needs `converged: true` and a finite non-negative residual (`residual_norm`, `residual`, `final_residual`, or `residuals`). These may be nested in `convergence`. |
+| `max_residual` | Optional auditor-defined finite non-negative maximum for every recorded solver residual. Simulated benchmarks must record a residual when this field is set. |
 | `require_mesh_metadata` | Every simulated benchmark needs a positive `node_count`, `element_count`, `cell_count`, `mesh_size`, `element_size`, `time_step`, `timestep`, or `dt`, directly or in `mesh` or `discretization`. This checks metadata presence only and does not demonstrate mesh convergence. |
 | `require_physical_uncertainty` | Every physical benchmark needs an instrument or sensor identifier, `calibration_id`, ISO-8601 `calibration_date`, and a finite non-negative uncertainty. |
 | `require_spec_traceability` | Every benchmark must be linked to a verified specification with matching `case_id`, `revision`, and `load_case_id`, and the results must record a matching `spec_sha256`. |
 | `expected_spec_sha256` | The auditor's expected specification hash, as a 64-character hexadecimal SHA-256 string or a mapping of benchmark names to such strings. |
+
+A solver result recorded as converged must have residuals below 1.0 unless the
+auditor sets `max_residual`, in which case each residual must be less than or
+equal to that limit. Otherwise Guardian reports `SOLVER_RESIDUAL_EXCEEDED`.
+Residual lists and mappings are checked component by component.
+
+Uncertainty declarations at report, benchmark, and metric levels must agree,
+including the aliases `uncertainty` and `measurement_uncertainty`
+(`CONFLICTING_MEASUREMENT_UNCERTAINTY`). When physical uncertainty is required
+and per-metric uncertainty is declared, every metric must have its own entry;
+a scalar declaration does not fill gaps in that mapping.
+
+Exact-match and upper- or lower-bound checks compare the original decimal values
+from JSON and CSV inputs. Numeric tokens are limited to 1,024 characters,
+256 significant digits, and an exponent magnitude of 2,048.
 
 These policy fields are optional and disabled by default. Guardian checks the
 recorded metadata; it does not independently rerun a solver or establish mesh

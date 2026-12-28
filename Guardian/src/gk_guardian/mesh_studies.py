@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextvars import ContextVar
+import hashlib
 import math
 import re
 from typing import Any
@@ -174,7 +176,10 @@ def _changes(values: list[float]) -> list[float]:
 
 def _tolerance(values: list[float]) -> float:
     scale = max((abs(float(v)) for v in values), default=0.0)
-    return 1e-12 * max(scale, 1.0)
+    if scale == 0.0:
+        return 0.0
+    # Relative to the series itself; only subnormal values need a rounding floor.
+    return max(1e-12 * scale, min(scale, 4.0 * 5e-324))
 
 
 def _value_problem(values: list[float]) -> str | None:
@@ -268,13 +273,21 @@ def _mapping_problems(record: Mapping[str, Any]) -> list[str]:
     return out
 
 
+_STUDY_BUDGET: ContextVar[list[int] | None] = ContextVar("guardian_mesh_study_budget", default=None)
+
+
 def _study_problems(value: Any, numerical: list[str] | None = None) -> list[str]:
     out: list[str] = []
     numeric = numerical if numerical is not None else []
     stack: list[Any] = [value]
     seen: set[int] = set()
+    budget = _STUDY_BUDGET.get()
     while stack:
         current = stack.pop()
+        if budget is not None:
+            budget[0] -= 1
+            if budget[0] < 0:
+                break
         if isinstance(current, str):
             if status_failed(current):
                 out.append(f"status={current!r}")
@@ -334,24 +347,81 @@ def _root_problems(
     return out
 
 
-def _walk(payload: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
+MAX_MESH_PATH_CHARS = 256
+MAX_MESH_SEGMENT_CHARS = 96
+MAX_MESH_TRAVERSAL_NODES = 20_000
+MAX_MESH_DEPTH = 64
+MAX_MESH_FINDINGS = 100
+MAX_MESH_SUCCESS_FINDINGS = 20
+MAX_MESH_MESSAGE_CHARS = 2_048
+
+
+def _short(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    digest = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+    return text[: max(0, limit - 16)] + "...#" + digest[:12]
+
+
+def _child_path(path: str, key: Any, *, index: bool = False) -> str:
+    raw = str(key)
+    segment = _short(raw, MAX_MESH_SEGMENT_CHARS)
+    if index:
+        joined = f"{path}[{segment}]"
+    else:
+        joined = f"{path}.{segment}" if path else segment
+    if len(joined) > MAX_MESH_PATH_CHARS:
+        digest = hashlib.sha256(joined.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+        return joined[: MAX_MESH_PATH_CHARS - 16] + "...#" + digest
+    return joined
+
+
+def _walk(
+    payload: Mapping[str, Any], limits: list[str] | None = None
+) -> list[tuple[str, Mapping[str, Any]]]:
     out: list[tuple[str, Mapping[str, Any]]] = []
-    stack: list[tuple[str, Any]] = [("", payload)]
-    seen: set[int] = set()
+    stack: list[tuple[str, Any, int]] = [("", payload, 0)]
+    seen: set[int] = {id(payload)}
+    overflow = False
+
+    def push(path: str, key: Any, child: Any, depth: int, index: bool = False) -> None:
+        nonlocal overflow
+        if not isinstance(child, (Mapping, list)) or id(child) in seen:
+            return
+        if depth > MAX_MESH_DEPTH or len(seen) >= MAX_MESH_TRAVERSAL_NODES:
+            overflow = True
+            return
+        seen.add(id(child))
+        stack.append((_child_path(path, key, index=index), child, depth))
+
     while stack:
-        path, current = stack.pop()
-        if not isinstance(current, (Mapping, list)) or id(current) in seen:
-            continue
-        seen.add(id(current))
+        path, current, depth = stack.pop()
         if isinstance(current, list):
-            stack.extend((f"{path}[{i}]", item) for i, item in reversed(list(enumerate(current))))
-            continue
-        out.append((path or "report", current))
-        for key, child in reversed(list(current.items())):
-            if key in SKIP_KEYS or key in STUDY_KEYS:
-                continue
-            if isinstance(child, (Mapping, list)):
-                stack.append((f"{path}.{key}" if path else str(key), child))
+            # Preserve document order without constructing paths for scalar entries.
+            start = len(stack)
+            for i, item in enumerate(current):
+                if isinstance(item, (Mapping, list)):
+                    push(path, i, item, depth + 1, True)
+                if overflow:
+                    break
+            stack[start:] = reversed(stack[start:])
+        else:
+            out.append((path or "report", current))
+            start = len(stack)
+            for key, child in current.items():
+                if key in SKIP_KEYS or key in STUDY_KEYS:
+                    continue
+                push(path, key, child, depth + 1)
+                if overflow:
+                    break
+            stack[start:] = reversed(stack[start:])
+        if overflow:
+            break
+    if overflow and limits is not None:
+        limits.append(
+            f"Mesh metadata traversal exceeded {MAX_MESH_TRAVERSAL_NODES} containers "
+            f"or {MAX_MESH_DEPTH} nesting levels; remaining data was not checked."
+        )
     return out
 
 
@@ -392,41 +462,97 @@ def _recorded_success(record: Mapping[str, Any]) -> bool:
     return False
 
 
+def _bounded_message(prefix: str, problems: list[str], suffix: str = "") -> str:
+    parts: list[str] = []
+    size = 0
+    for problem in dict.fromkeys(problems):
+        remaining = MAX_MESH_MESSAGE_CHARS - size
+        if remaining <= 0:
+            parts.append("[additional mesh details omitted]")
+            break
+        part = _short(problem, min(remaining, 512))
+        parts.append(part)
+        size += len(part) + 2
+    return prefix + "; ".join(parts) + suffix
+
+
+def _limit_finding(message: str) -> Finding:
+    return Finding(
+        code="MESH_TRAVERSAL_LIMIT_EXCEEDED",
+        category="failed",
+        subject="report",
+        message=message,
+    )
+
+
+def _record_mesh_findings(
+    path: str, record: Mapping[str, Any]
+) -> list[Finding]:
+    numerical: list[tuple[str, list[str]]] = []
+    explicit = _root_problems(record, numerical) + _container_problems(record, numerical)
+    out: list[Finding] = []
+    for key, problems in numerical:
+        subject = key if path == "report" else f"{path}.{key}"
+        out.append(
+            Finding(
+                code=MESH_REVIEW_CODE,
+                category="human_review",
+                subject=subject,
+                message=_bounded_message(
+                    "Mesh convergence is unverified and requires engineering review: ",
+                    problems,
+                    ". Numerical refinement patterns alone do not establish "
+                    "mesh convergence or mesh-study failure.",
+                ),
+            )
+        )
+    for key, problems in explicit:
+        subject = key if path == "report" else f"{path}.{key}"
+        out.append(
+            Finding(
+                code="MESH_STUDY_FAILED",
+                category="failed",
+                subject=subject,
+                message=_bounded_message(
+                    "Recorded mesh study failed or did not converge: ", problems, "."
+                ),
+            )
+        )
+    return out
+
+
 def check_mesh_studies(payload: Mapping[str, Any]) -> list[Finding]:
     """Fail explicit mesh-study failures and request review for numerical patterns."""
     out: list[Finding] = []
     successes: list[str] = []
-    for path, record in _walk(payload):
-        numerical: list[tuple[str, list[str]]] = []
-        explicit = _root_problems(record, numerical) + _container_problems(record, numerical)
-        for key, problems in numerical:
-            subject = key if path == "report" else f"{path}.{key}"
-            out.append(
-                Finding(
-                    code=MESH_REVIEW_CODE,
-                    category="human_review",
-                    subject=subject,
-                    message=(
-                        "Mesh convergence is unverified and requires engineering review: "
-                        + "; ".join(problems)
-                        + ". Numerical refinement patterns alone do not establish "
-                        "mesh convergence or mesh-study failure."
-                    ),
-                )
-            )
-        for key, problems in explicit:
-            subject = key if path == "report" else f"{path}.{key}"
-            out.append(
-                Finding(
-                    code="MESH_STUDY_FAILED",
-                    category="failed",
-                    subject=subject,
-                    message="Recorded mesh study failed or did not converge: "
-                    + "; ".join(dict.fromkeys(problems)) + ".",
-                )
-            )
-        if _recorded_success(record):
-            successes.append(path)
+    success_count = 0
+    limits: list[str] = []
+    budget = [MAX_MESH_TRAVERSAL_NODES * 2]
+    token = _STUDY_BUDGET.set(budget)
+    try:
+        for path, record in _walk(payload, limits):
+            for item in _record_mesh_findings(path, record):
+                if len(out) < MAX_MESH_FINDINGS:
+                    out.append(item)
+                elif not limits:
+                    limits.append(
+                        f"Mesh metadata produced more than {MAX_MESH_FINDINGS} findings; "
+                        "additional findings were omitted."
+                    )
+            if _recorded_success(record):
+                success_count += 1
+                if len(successes) < MAX_MESH_SUCCESS_FINDINGS:
+                    successes.append(path)
+            if budget[0] < 0:
+                if not limits:
+                    limits.append(
+                        "Mesh study inspection exceeded its work limit; remaining data was not checked."
+                    )
+                break
+    finally:
+        _STUDY_BUDGET.reset(token)
+    if limits:
+        out.append(_limit_finding(limits[0]))
     if not out:
         for path in successes:
             out.append(
@@ -437,6 +563,19 @@ def check_mesh_studies(payload: Mapping[str, Any]) -> list[Finding]:
                     message=(
                         "The input records a converged mesh study. Guardian checked the recorded "
                         "study; it did not independently rerun the mesh refinement."
+                    ),
+                )
+            )
+        if success_count > len(successes):
+            out.append(
+                Finding(
+                    code="MESH_CONVERGENCE_RECORDED",
+                    category="passed",
+                    subject="report",
+                    message=(
+                        f"The input records {success_count - len(successes)} additional converged "
+                        "mesh studies. Guardian checked the recorded studies; it did not "
+                        "independently rerun the mesh refinement."
                     ),
                 )
             )

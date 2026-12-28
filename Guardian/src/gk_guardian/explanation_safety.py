@@ -91,7 +91,7 @@ _DESIGN_OBJECT = (
 _DESIGN_PATTERNS = (
     r"\b(?:increase|decrease|reduce|enlarge|thicken|reinforce|strengthen|redesign|"
     r"replace|switch|change|modify|adjust|use|add|remove|install|select|choose|"
-    r"lower|raise|widen|shorten|lengthen|optimi[sz]e|upgrade|substitute|improve|"
+    r"lower(?![\s_-]+bounds?\b)|raise|widen|shorten|lengthen|optimi[sz]e|upgrade|substitute|improve|"
     r"refine|stiffen|double|halve|swap|adopt|rebuild|resize)\b"
     r"(?:\s+[\w./-]+){0,5}?\s+" + _DESIGN_OBJECT + r"\b",
     r"\b(?:redesign|thicken|reinforce|stiffen)\w*\b",

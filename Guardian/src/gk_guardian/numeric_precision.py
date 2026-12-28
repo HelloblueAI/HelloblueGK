@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import math
-from decimal import Decimal
+import re
+from decimal import Decimal, DecimalException
 from typing import Any
 
 CONSISTENCY_RELATIVE = 1e-6
@@ -69,6 +70,133 @@ def errors_disagree(
     if tolerance is not None and math.isfinite(tolerance):
         return (reported <= tolerance) != (recomputed <= tolerance)
     return False
+
+
+MAX_DECIMAL_TOKEN_CHARS = 1024
+MAX_DECIMAL_DIGITS = 256
+MAX_DECIMAL_EXPONENT = 2048
+_DECIMAL_TOKEN = re.compile(
+    r"([+-]?)([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?"
+)
+
+
+class ExactFloat(float):
+    """A binary float retaining the bounded decimal value of its input token."""
+
+    decimal_value: Decimal
+
+    def __new__(cls, number: float, decimal_value: Decimal) -> "ExactFloat":
+        obj = super().__new__(cls, number)
+        obj.decimal_value = decimal_value
+        return obj
+
+    def __reduce__(self) -> Any:
+        return (_restore_exact_float, (float(self), self.decimal_value))
+
+
+def _restore_exact_float(number: float, decimal_value: Decimal) -> ExactFloat:
+    return ExactFloat(number, decimal_value)
+
+
+def bounded_decimal(text: str) -> Decimal:
+    """Parse a decimal token without allowing unbounded digits or exponents."""
+    if not isinstance(text, str) or len(text) > MAX_DECIMAL_TOKEN_CHARS:
+        raise ValueError(
+            f"Numeric token exceeds the exact-decimal limit of {MAX_DECIMAL_TOKEN_CHARS} characters."
+        )
+    match = _DECIMAL_TOKEN.fullmatch(text)
+    if match is None:
+        raise ValueError("Numeric token is not a decimal number.")
+    sign, whole, fraction, exponent = match.groups()
+    fraction = fraction or ""
+    if not whole and not fraction:
+        raise ValueError("Numeric token is not a decimal number.")
+    power = 0
+    if exponent is not None:
+        digits = exponent.lstrip("+-").lstrip("0") or "0"
+        if len(digits) > 6:
+            raise ValueError("Numeric exponent exceeds the exact-decimal limit.")
+        power = int(digits) * (-1 if exponent.startswith("-") else 1)
+    if abs(power) > MAX_DECIMAL_EXPONENT:
+        raise ValueError("Numeric exponent exceeds the exact-decimal limit.")
+    coefficient = (whole + fraction).lstrip("0")
+    significant = coefficient.rstrip("0")
+    if not significant:
+        return Decimal("-0") if sign == "-" else Decimal(0)
+    if len(significant) > MAX_DECIMAL_DIGITS:
+        raise ValueError(
+            f"Numeric value exceeds the exact-decimal limit of {MAX_DECIMAL_DIGITS} significant digits."
+        )
+    trailing = len(coefficient) - len(significant)
+    scale = power - len(fraction) + trailing
+    try:
+        return Decimal(f"{sign}{significant}E{scale}")
+    except (DecimalException, ValueError, OverflowError) as exc:
+        raise ValueError("Numeric token cannot be represented as a bounded decimal.") from exc
+
+
+def preserve_decimal(number: float, text: str) -> float:
+    """Retain the input decimal when binary conversion changes its decimal value."""
+    decimal_value = bounded_decimal(text)
+    if decimal_value == Decimal(repr(float(number))):
+        return number
+    return ExactFloat(number, decimal_value)
+
+
+def exact_decimal(value: Any) -> Decimal:
+    """Return the original decimal value of a finite input number."""
+    if isinstance(value, bool):
+        raise ValueError("Boolean values are not engineering numbers.")
+    if isinstance(value, ExactFloat):
+        return value.decimal_value
+    if isinstance(value, int):
+        if value.bit_length() > 4096:
+            raise ValueError("Integer exceeds the exact-decimal limit.")
+        return Decimal(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("Numeric value is not finite.")
+        return Decimal(repr(float(value)))
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("Numeric value is not finite.")
+        return bounded_decimal(str(value))
+    if isinstance(value, str):
+        return bounded_decimal(value)
+    raise ValueError("Value is not a finite engineering number.")
+
+
+def preserve_number(value: Any) -> float:
+    """Convert a validated number to float while retaining its exact decimal value."""
+    number = float(value)
+    if isinstance(value, ExactFloat):
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        decimal_value = exact_decimal(value)
+        if decimal_value != Decimal(repr(number)):
+            return ExactFloat(number, decimal_value)
+    return number
+
+
+def decimal_text(value: Any) -> str:
+    decimal_value = exact_decimal(value)
+    if decimal_value == 0:
+        return "0"
+    text = str(decimal_value)
+    if "E" in text:
+        mantissa, exponent = text.split("E")
+        return f"{mantissa}e{int(exponent):+d}"
+    return text
+
+
+def exact_pair(left: Any, right: Any) -> tuple[str, str]:
+    """Format a pair, showing original decimals when rounding would hide a difference."""
+    a, b = format_pair(float(left), float(right))
+    if exact_decimal(left) != exact_decimal(right) and (
+        Decimal(a) == Decimal(b) or a == b
+    ):
+        return decimal_text(left), decimal_text(right)
+    return a, b
 
 
 def exact_number(value: float) -> str:

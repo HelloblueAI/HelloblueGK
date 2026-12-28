@@ -516,6 +516,44 @@ def _read_comparison_value(
     return float(raw), []
 
 
+def _compare_benchmark_values(
+    benchmark: NormalizedBenchmark,
+    key: str,
+    measured: float,
+    analytical: float,
+    relative_error: float | None,
+    tolerance: float | None,
+    criterion: AcceptanceCriterion | None,
+    unit: str | None,
+) -> tuple[bool, list[Finding]]:
+    absolute = criterion.max_absolute_error if criterion is not None else None
+    limits = [value for value in (tolerance, absolute) if value is not None]
+    if limits and all(value == 0 for value in limits):
+        from .acceptance import exact_match_result
+
+        result = exact_match_result(
+            subject=f"{benchmark.name}.{key}",
+            key=key,
+            measured=benchmark.measured[key],
+            analytical=benchmark.analytical[key],
+            relative_error=relative_error,
+            tolerance=tolerance,
+            absolute_limit=absolute,
+        )
+        if result is not None:
+            return result
+    return compare_values(
+        subject=f"{benchmark.name}.{key}",
+        key=key,
+        measured=measured,
+        analytical=analytical,
+        relative_error=relative_error,
+        tolerance=tolerance,
+        criterion=criterion,
+        unit=unit,
+    )
+
+
 def _comparison_value_issues(benchmark: NormalizedBenchmark, key: str) -> list[str]:
     issues: list[str] = []
     for kind, values, missing in (
@@ -810,15 +848,9 @@ def verify_benchmark(
 
         comparison_ok = False
         if measured_val is not None and analytical_val is not None:
-            comparison_ok, comparison_findings = compare_values(
-                subject=f"{benchmark.name}.{key}",
-                key=key,
-                measured=measured_val,
-                analytical=analytical_val,
-                relative_error=recomputed_err_val,
-                tolerance=tol_val,
-                criterion=criterion,
-                unit=unit,
+            comparison_ok, comparison_findings = _compare_benchmark_values(
+                benchmark, key, measured_val, analytical_val,
+                recomputed_err_val, tol_val, criterion, unit,
             )
             if comparison_findings:
                 findings.extend(comparison_findings)

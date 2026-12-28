@@ -10,7 +10,10 @@ from typing import Any
 from .acceptance import AcceptanceCriterion, finite_number, resolve_units, select_tolerance
 from .comparison_policy import DIRECT_ERROR, EQUALITY, LOWER_BOUND, MARGIN, MODES, UPPER_BOUND, is_typed
 from .models import Finding, MetricVerification, NormalizedBenchmark
-from .numeric_precision import CONSISTENCY_RELATIVE, errors_disagree, format_pair
+from .numeric_precision import (
+    CONSISTENCY_RELATIVE, decimal_text, errors_disagree, exact_decimal, exact_pair,
+    format_pair,
+)
 from .units import canonical_unit, is_offset_temperature
 
 REPORT_FIELDS = (
@@ -251,12 +254,29 @@ def _submitted_limit(
     weaker_if_greater: bool,
     positive: bool = False,
 ) -> None:
-    value = check.number(mapping(check.benchmark, name), name, positive=positive)
+    values = mapping(check.benchmark, name)
+    value = check.number(values, name, positive=positive)
     if value is None:
         return
-    weaker = value > auditor if weaker_if_greater else value < auditor
+    left_value: Any = value
+    right_value: Any = auditor
+    if name in (UPPER_BOUND, LOWER_BOUND):
+        try:
+            left_value = exact_decimal(values[check.key])
+            right_value = exact_decimal(auditor)
+        except (ValueError, OverflowError):
+            check.add(
+                "INVALID_COMPARISON_DATA", "failed",
+                f"Field '{name}' for '{check.key}' cannot be compared as a bounded decimal.",
+            )
+            return
+    weaker = left_value > right_value if weaker_if_greater else left_value < right_value
     if weaker:
-        left, right = format_pair(value, auditor)
+        left, right = (
+            exact_pair(values[check.key], auditor)
+            if name in (UPPER_BOUND, LOWER_BOUND)
+            else format_pair(value, auditor)
+        )
         check.add(
             "CONTRADICTORY_COMPARISON_CRITERION", "failed",
             f"Submitted '{name}' for '{check.key}' ({left}) is less strict than the auditor's "
@@ -277,11 +297,27 @@ def _bound(check: _Check) -> str | None:
         check.add("ACCEPTANCE_POLICY_INVALID", "failed", f"Auditor criterion for '{key}' has no valid {name}.")
         return None
     _submitted_limit(check, name, limit, weaker_if_greater=upper)
-    check.details = {name: limit}
+    check.details = {name: float(limit)}
     if check.measured is None:
         return None
-    ok = check.measured <= limit if upper else check.measured >= limit
-    left, right = format_pair(check.measured, limit)
+    raw_measured = b.measured[key]
+    try:
+        measured_exact = exact_decimal(raw_measured)
+        limit_exact = exact_decimal(limit)
+        left, right = exact_pair(raw_measured, limit)
+    except (ValueError, OverflowError) as exc:
+        check.add(
+            "INVALID_COMPARISON_DATA", "failed",
+            f"Metric '{key}' cannot be compared as a bounded decimal: {exc}.",
+        )
+        return None
+    ok = measured_exact <= limit_exact if upper else measured_exact >= limit_exact
+    if (
+        measured_exact != limit_exact
+        and check.measured == float(limit)
+    ):
+        check.details["exact_measured"] = decimal_text(raw_measured)
+        check.details[f"exact_{name}"] = decimal_text(limit)
     relation = "<=" if upper else ">="
     if not ok:
         violation = ">" if upper else "<"
@@ -290,7 +326,7 @@ def _bound(check: _Check) -> str | None:
             code, "failed",
             f"Metric '{key}' failed {name} check: measured {left} {check.unit} {violation} "
             f"auditor {name} {right} {check.unit}.",
-            measured=check.measured, **{name: limit},
+            measured=check.measured, **{name: float(limit)},
         )
         return None
     return (
