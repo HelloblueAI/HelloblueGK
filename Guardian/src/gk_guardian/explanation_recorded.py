@@ -6,6 +6,7 @@ from functools import lru_cache
 import html
 import re
 import unicodedata
+from urllib.parse import unquote
 from typing import Any, Iterator
 
 from .explanation_models import (
@@ -19,6 +20,7 @@ from .explanation_safety import (
     MAX_SAFETY_TEXT_CHARS,
     WITHHELD,
     mask_benign_identifier_labels,
+    paraphrase_approval_claim,
     unsafe_text,
 )
 
@@ -173,6 +175,18 @@ def recorded_text_unsafe(text: str) -> bool:
         return True
     if has_unsafe_characters(text, allow_whitespace=True):
         return True
+    if "%" in text:
+        decoded_url = text
+        for _ in range(3):
+            following = unquote(decoded_url)
+            if following == decoded_url:
+                break
+            decoded_url = following
+            if recorded_text_unsafe(decoded_url):
+                return True
+        else:
+            if unquote(decoded_url) != decoded_url:
+                return True
     candidate = text
     for fixed in _FIXED_STATEMENTS:
         if candidate == fixed:
@@ -184,8 +198,13 @@ def recorded_text_unsafe(text: str) -> bool:
     decoded = _neutralize_benign_labels(_decode(candidate))
     if decoded != candidate and unsafe_text(decoded):
         return True
+    # Preserve non-Latin scripts, which homoglyph normalization would alter.
+    if paraphrase_approval_claim(_decode(candidate)):
+        return True
     for variant in _detection_variants(candidate):
         normalized = _neutralize_benign_labels(variant)
+        if paraphrase_approval_claim(normalized):
+            return True
         if normalized != candidate and unsafe_text(normalized):
             return True
         if any(pattern.search(normalized) for pattern in _SEMANTIC_PATTERNS):
@@ -395,8 +414,17 @@ def safe_anchor_statement(anchor: EvidenceAnchor, catalog: tuple[EvidenceAnchor,
     if kind == "provenance":
         return _provenance_text(anchor, catalog)
     if kind == "benchmark":
-        check = "passed" if anchor.get("independent_ok") else "failed"
-        return f"Benchmark '{_context_identifier(anchor.get('benchmark_id'), unsafe)}' {check} independent verification."
+        description = anchor.get("verification_description")
+        if not isinstance(description, str) or not description:
+            description = (
+                "passed independent verification"
+                if anchor.get("independent_ok") is True
+                else "failed independent verification"
+            )
+        return (
+            f"Benchmark '{_context_identifier(anchor.get('benchmark_id'), unsafe)}' "
+            f"{description}."
+        )
     if kind == "artifact":
         return (
             f"Artifact '{_context_identifier(anchor.get('path'), unsafe)}' "
@@ -436,6 +464,14 @@ def _safe_metric_statement(anchor: EvidenceAnchor, unsafe: tuple[str, ...]) -> s
         )
     ]
     check = "passed" if anchor.get("passed") else "failed"
+    comparison = anchor.get("comparison_summary")
+    if comparison is not None:
+        return (
+            f"For benchmark '{_context_identifier(anchor.get('benchmark_id'), unsafe)}', "
+            f"metric '{_context_identifier(anchor.get('metric_name'), unsafe)}' "
+            f"(unit: '{_context_identifier(unit if unit else 'unavailable', unsafe)}'), "
+            f"{_safe_other_slot(str(comparison), unsafe)}; the independent check {check}."
+        )
     return (
         f"For benchmark '{_context_identifier(anchor.get('benchmark_id'), unsafe)}', "
         f"metric '{_context_identifier(anchor.get('metric_name'), unsafe)}' "

@@ -142,7 +142,18 @@ def check_solver_residuals(
         local, inherited = _benchmark_records(payload, data, bench)
         records = local + inherited
         subject = f"{bench.name}.convergence"
-        if auditor or required or _claims_convergence(records):
+        if not auditor and inherited and any(
+            key in record for record in local for key in RESIDUAL_KEYS
+        ):
+            # A benchmark's own residual takes precedence over a report-level
+            # default. A report-level convergence claim must still agree with
+            # the report-level residual.
+            inherited_claim = _claims_convergence(inherited)
+            if required or inherited_claim or _claims_convergence(local):
+                out.extend(_check_records(subject, local, limit, False))
+            if inherited_claim:
+                out.extend(_check_records(subject, inherited, limit, False))
+        elif auditor or required or _claims_convergence(records):
             out.extend(_check_records(subject, records, limit, auditor))
         if auditor and _simulated(bench, data):
             if not any(key in record for record in records for key in RESIDUAL_KEYS):

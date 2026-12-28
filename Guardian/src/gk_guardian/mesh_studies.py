@@ -350,6 +350,7 @@ def _root_problems(
 MAX_MESH_PATH_CHARS = 256
 MAX_MESH_SEGMENT_CHARS = 96
 MAX_MESH_TRAVERSAL_NODES = 20_000
+MAX_MESH_STUDY_NODES = 200_000
 MAX_MESH_DEPTH = 64
 MAX_MESH_FINDINGS = 100
 MAX_MESH_SUCCESS_FINDINGS = 20
@@ -527,7 +528,7 @@ def check_mesh_studies(payload: Mapping[str, Any]) -> list[Finding]:
     successes: list[str] = []
     success_count = 0
     limits: list[str] = []
-    budget = [MAX_MESH_TRAVERSAL_NODES * 2]
+    budget = [MAX_MESH_STUDY_NODES]
     token = _STUDY_BUDGET.set(budget)
     try:
         for path, record in _walk(payload, limits):

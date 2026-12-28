@@ -272,7 +272,13 @@ class TestExternalAIAuthorization(Phase31Case):
         provider = ExternalProvider()
         provider.is_external = False
         with mock.patch("socket.socket", side_effect=AssertionError("network access")):
-            self.assertEqual(explain_verification_report(self.good, provider).status, "GROUNDED")
+            blocked = explain_verification_report(self.good, provider)
+            self.assertEqual(blocked.status, "REJECTED_UNGROUNDED")
+            self.assertEqual(provider.calls, 0)
+            allowed = explain_verification_report(
+                self.good, provider, trusted_local_providers=(ExternalProvider,)
+            )
+            self.assertEqual(allowed.status, "GROUNDED")
             self.assertEqual(explain_verification_report(self.good).status, "GROUNDED")
         self.assertEqual(provider.calls, 1)
 

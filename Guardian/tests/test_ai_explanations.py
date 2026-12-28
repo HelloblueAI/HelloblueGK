@@ -148,7 +148,10 @@ class ExplanationTestCase(unittest.TestCase):
         self.meta.write_text(json.dumps(metadata), encoding="utf-8")
 
     def grounded(self, report: Any, provider: Any = None) -> GroundedExplanation:
-        result = explain_verification_report(report, provider)
+        result = explain_verification_report(
+            report, provider,
+            trusted_local_providers=() if provider is None else (type(provider),),
+        )
         self.assertEqual(result.status, "GROUNDED", result.violations)
         self.assertEqual(result.violations, ())
         self.assertIsNotNone(result.explanation)
@@ -157,7 +160,10 @@ class ExplanationTestCase(unittest.TestCase):
 
     def rejected(self, report: Any, provider: Any, code: str | None = None) -> Any:
         before = render_json_report(report)
-        result = explain_verification_report(report, provider)
+        result = explain_verification_report(
+            report, provider,
+            trusted_local_providers=() if provider is None else (type(provider),),
+        )
         self.assertEqual(result.status, "REJECTED_UNGROUNDED")
         self.assertIsNone(result.explanation)
         self.assertTrue(result.violations)
@@ -296,8 +302,9 @@ class TestOfflineExplanations(ExplanationTestCase):
         self.rejected(self.good, _append(markup, "verdict"), "UNGROUNDED_FREE_TEXT")
         benchmark = replace(self.good.benchmarks[0], name=markup)
         report = replace(self.good, benchmarks=[benchmark] + list(self.good.benchmarks[1:]))
+        provider = _template_provider("benchmark_status", "evidence", "benchmark:0")
         result = explain_verification_report(
-            report, _template_provider("benchmark_status", "evidence", "benchmark:0")
+            report, provider, trusted_local_providers=(type(provider),),
         )
         self.assertEqual(result.status, "GROUNDED", result.violations)
         markdown = render_explanation_markdown(result)
@@ -670,7 +677,8 @@ class TestExplanationCLI(ExplanationTestCase):
 
     def test_rejected_explanation_fails_closed_in_cli(self) -> None:
         rejected = explain_verification_report(
-            self.good, MockProvider(lambda e: replace(e, verdict=VERDICT_FAILED))
+            self.good, MockProvider(lambda e: replace(e, verdict=VERDICT_FAILED)),
+            trusted_local_providers=(MockProvider,),
         )
         output = self.base / "rejected.json"
         with mock.patch(

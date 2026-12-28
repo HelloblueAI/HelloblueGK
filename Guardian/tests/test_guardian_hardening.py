@@ -9,7 +9,6 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
-import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -553,12 +552,12 @@ class TestBoundedMeshTraversal(vv.TraceabilityFixture):
             f"container_{i}": {"mesh_study": shared}
             for i in range(10)
         }
-        original = mesh_studies.MAX_MESH_TRAVERSAL_NODES
-        mesh_studies.MAX_MESH_TRAVERSAL_NODES = 3
+        original = mesh_studies.MAX_MESH_STUDY_NODES
+        mesh_studies.MAX_MESH_STUDY_NODES = 6
         try:
             findings = mesh_studies.check_mesh_studies(payload)
         finally:
-            mesh_studies.MAX_MESH_TRAVERSAL_NODES = original
+            mesh_studies.MAX_MESH_STUDY_NODES = original
         self.assertIn("MESH_TRAVERSAL_LIMIT_EXCEEDED", {f.code for f in findings})
 
     def test_cycles_terminate(self) -> None:
@@ -633,7 +632,7 @@ class TestExplanationCoverageAndWording(typed.TypedComparisonFixture):
         }
         self.assertTrue(refs)
         required = {item["evidence_ref"] for item in required_descriptive_coverage(catalog)}
-        self.assertTrue(refs <= required)
+        self.assertLessEqual(refs, required)
         result = explain_verification_report(report)
         self.assertEqual(result.status, "GROUNDED", result.violations)
 
@@ -661,7 +660,9 @@ class TestExplanationCoverageAndWording(typed.TypedComparisonFixture):
             def generate(self, report: Any, evidence_catalog: Any) -> Any:
                 return omitted
 
-        result = explain_verification_report(report, OmittingProvider())
+        result = explain_verification_report(
+            report, OmittingProvider(), trusted_local_providers=(OmittingProvider,),
+        )
         self.assertNotEqual(result.status, "GROUNDED")
         self.assertEqual(report.verdict, typed.INCOMPLETE)
 
@@ -680,7 +681,7 @@ class TestExplanationCoverageAndWording(typed.TypedComparisonFixture):
         }
         self.assertTrue(refs)
         required = {item["evidence_ref"] for item in required_descriptive_coverage(catalog)}
-        self.assertTrue(refs <= required)
+        self.assertLessEqual(refs, required)
         explanation = DeterministicOfflineExplainer().generate(report, catalog)
         omitted = replace(
             explanation,

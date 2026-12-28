@@ -271,18 +271,47 @@ def _cross_record_conflicts(
     return findings
 
 
+def _scalar_uncertainty(value: Any) -> bool:
+    if isinstance(value, Mapping):
+        value = value.get("value")
+    return _finite(value) and value >= 0
+
+
 def _coverage(
     payload: Mapping[str, Any], bench: NormalizedBenchmark, policy: Any, physical: bool
 ) -> list[Finding]:
     """A per-metric uncertainty mapping must cover every metric when uncertainty is required."""
     if not physical or policy is None or getattr(policy, "require_physical_uncertainty", False) is not True:
         return []
+    records = _uncertainty_records(payload, bench)
+    primary = {
+        id(record)
+        for record in (bench.raw, bench.details, payload, payload.get("details"))
+        if isinstance(record, Mapping)
+    }
+    metrics = _metrics(bench)
+    scalar_present = any(
+        key in record and _scalar_uncertainty(record[key])
+        for _, record, _ in records
+        for key in UNCERTAINTY_KEYS
+    )
     mapped: list[Mapping[str, Any]] = []
-    for _, record, _ in _uncertainty_records(payload, bench):
+    for _, record, _ in records:
         for key in UNCERTAINTY_KEYS:
             value = record.get(key)
-            if isinstance(value, Mapping) and "value" not in value:
-                mapped.append(value)
+            if not isinstance(value, Mapping) or "value" in value:
+                continue
+            # Instrument, calibration, and environment records may describe
+            # channels or sensors rather than benchmark metrics. Such a mapping
+            # does not replace an otherwise valid scalar uncertainty.
+            if (
+                id(record) not in primary
+                and value
+                and scalar_present
+                and not any(metric in value for metric in metrics)
+            ):
+                continue
+            mapped.append(value)
     if not mapped:
         return []
     missing = sorted(

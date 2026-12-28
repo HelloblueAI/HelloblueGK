@@ -451,16 +451,31 @@ A solver result recorded as converged must have residuals below 1.0 unless the
 auditor sets `max_residual`, in which case each residual must be less than or
 equal to that limit. Otherwise Guardian reports `SOLVER_RESIDUAL_EXCEEDED`.
 Residual lists and mappings are checked component by component.
+When the auditor requires solver convergence, the default residual limit also
+applies if the convergence declaration is missing; such a report still fails.
+A benchmark that records its own residual uses that residual instead of a
+report-level default residual. A report-level convergence claim must still agree
+with any report-level residual, and an auditor-defined `max_residual` applies to
+every recorded residual.
 
 Uncertainty declarations at report, benchmark, and metric levels must agree,
 including the aliases `uncertainty` and `measurement_uncertainty`
 (`CONFLICTING_MEASUREMENT_UNCERTAINTY`). When physical uncertainty is required
 and per-metric uncertainty is declared, every metric must have its own entry;
 a scalar declaration does not fill gaps in that mapping.
+An instrument, calibration, or environment mapping whose keys name no metric of
+the benchmark (for example, sensor channels) does not replace a valid scalar
+uncertainty. If such a mapping names benchmark metrics, normal per-metric
+coverage applies.
 
 Exact-match and upper- or lower-bound checks compare the original decimal values
 from JSON and CSV inputs. Numeric tokens are limited to 1,024 characters,
 256 significant digits, and an exponent magnitude of 2,048.
+
+Mesh metadata inspection is bounded to 20,000 traversed containers, 64 nesting
+levels, and 200,000 mesh-study inspection steps. Exceeding a limit fails
+verification with `MESH_TRAVERSAL_LIMIT_EXCEEDED`; split the report into smaller
+packages if a legitimate report exceeds these limits.
 
 These policy fields are optional and disabled by default. Guardian checks the
 recorded metadata; it does not independently rerun a solver or establish mesh
