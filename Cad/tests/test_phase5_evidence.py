@@ -250,6 +250,26 @@ class Phase5EvidenceUnitTests(unittest.TestCase):
                 "path_escapes_base_dir",
             )
 
+            # A symlink must not satisfy a manifest entry for a different pathname
+            target = base_dir / "fea_tension_bar" / "tension_bar.dat"
+            target.write_text("real tension output\n", encoding="utf-8")
+            alias = base_dir / "fea_tension_bar" / "alias.dat"
+            alias.symlink_to(target.name)
+            symlink_check = verify_artifact_manifest(
+                [
+                    {
+                        "relative_path": "fea_tension_bar/alias.dat",
+                        "sha256": compute_file_sha256(target),
+                    }
+                ],
+                base_dir,
+            )
+            self.assertFalse(symlink_check["ok"])
+            self.assertEqual(
+                symlink_check["mismatched_files"][0]["reason"],
+                "symlink_rejected",
+            )
+
     def test_audit_flags_missing_evidence_and_dirty_tree(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base_dir = Path(tmp)
@@ -375,7 +395,15 @@ class Phase5EvidenceCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             buf = io.StringIO()
             with unittest.mock.patch("sys.stdout", buf):
-                rc = main(["phase5-report", "--evidence-json", str(Path(tmp) / "missing.json")])
+                rc = main(
+                    [
+                        "phase5-report",
+                        "--evidence-json",
+                        str(Path(tmp) / "missing.json"),
+                        "--verify-dir",
+                        tmp,
+                    ]
+                )
             self.assertEqual(rc, 1)
             self.assertEqual(json.loads(buf.getvalue())["code"], "EVIDENCE_FILE_NOT_FOUND")
 
@@ -383,9 +411,59 @@ class Phase5EvidenceCliTests(unittest.TestCase):
             bad.write_text("{not valid json", encoding="utf-8")
             buf2 = io.StringIO()
             with unittest.mock.patch("sys.stdout", buf2):
-                rc2 = main(["phase5-report", "--evidence-json", str(bad)])
+                rc2 = main(
+                    [
+                        "phase5-report",
+                        "--evidence-json",
+                        str(bad),
+                        "--verify-dir",
+                        tmp,
+                    ]
+                )
             self.assertEqual(rc2, 1)
             self.assertEqual(json.loads(buf2.getvalue())["code"], "EVIDENCE_JSON_INVALID")
+
+    def test_cli_phase5_report_requires_verify_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp) / "phase5-evidence.json"
+            evidence.write_text("{}", encoding="utf-8")
+            with self.assertRaises(SystemExit) as raised:
+                main(["phase5-report", "--evidence-json", str(evidence)])
+            self.assertEqual(raised.exception.code, 2)
+
+    def test_cli_phase5_report_fails_when_artifact_hash_mismatches(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base_dir = Path(tmp)
+            suite = _make_synthetic_suite(base_dir)
+            bundle = build_phase5_evidence_bundle(
+                suite,
+                output_dir=base_dir,
+                repo_root=base_dir,
+                env=_CI_ENV,
+                generated_at_utc="2026-12-26T19:30:00Z",
+            )
+            evidence_json = base_dir / "phase5-evidence.json"
+            write_phase5_evidence_outputs(bundle, evidence_json_path=evidence_json)
+            (base_dir / "fea_cantilever_beam" / "cantilever_beam.dat").write_text(
+                "tampered output\n",
+                encoding="utf-8",
+            )
+            buf = io.StringIO()
+            with unittest.mock.patch("sys.stdout", buf):
+                rc = main(
+                    [
+                        "phase5-report",
+                        "--evidence-json",
+                        str(evidence_json),
+                        "--verify-dir",
+                        str(base_dir),
+                    ]
+                )
+            self.assertEqual(rc, 1)
+            payload = json.loads(buf.getvalue())
+            self.assertFalse(payload["ok"])
+            self.assertEqual(payload["code"], "PHASE5_REPORT_FAILED")
+            self.assertFalse(payload["artifact_verification"]["ok"])
 
 
 class Phase5EvidenceLiveIntegrationTests(unittest.TestCase):

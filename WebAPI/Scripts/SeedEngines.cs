@@ -5,11 +5,28 @@ using Microsoft.EntityFrameworkCore;
 namespace HB_NLP_Research_Lab.WebAPI.Scripts;
 
 /// <summary>
-/// Seeds the database with initial engine configurations
-/// Includes real-world rocket engines: Raptor, Merlin, RS-25
+/// Seeds the database with initial engine configurations.
+/// Catalog rows keep published or commonly cited operating-point figures.
+/// Efficiency stays 0 because this repository has no measured combustion
+/// efficiency for these engines. 0 means unmeasured.
 /// </summary>
 public static class EngineSeeder
 {
+    internal const double UnmeasuredEfficiency = 0;
+    internal const double Merlin1DSeaLevelSpecificImpulse = 282;
+    internal const double Merlin1DLegacyVacuumSpecificImpulse = 311;
+
+    private static readonly IReadOnlyDictionary<string, double> LegacySeededEfficiencies =
+        new Dictionary<string, double>(StringComparer.Ordinal)
+        {
+            ["Raptor"] = 0.98,
+            ["Merlin 1D"] = 0.99,
+            ["RS-25"] = 0.99,
+            ["BE-4"] = 0.97,
+            ["RD-180"] = 0.98,
+            ["Raptor Vacuum"] = 0.99
+        };
+
     public static async Task SeedEnginesAsync(
         HelloblueGKDbContext context,
         ILogger logger,
@@ -37,7 +54,7 @@ public static class EngineSeeder
                     SpecificImpulse = 380, // seconds (vacuum)
                     ChamberPressure = 300, // bar
                     ExpansionRatio = 40,
-                    Efficiency = 0.98,
+                    Efficiency = UnmeasuredEfficiency,
                     Propellant = "LOX/Methane",
                     MixtureRatio = 3.6,
                     MassFlowRate = 650, // kg/s
@@ -52,14 +69,14 @@ public static class EngineSeeder
                     Name = "Merlin 1D",
                     EngineType = "Merlin",
                     Thrust = 845000, // Newtons (845 kN)
-                    SpecificImpulse = 311, // seconds (sea level)
+                    SpecificImpulse = Merlin1DSeaLevelSpecificImpulse, // seconds (sea level)
                     ChamberPressure = 97, // bar
                     ExpansionRatio = 16,
-                    Efficiency = 0.99,
+                    Efficiency = UnmeasuredEfficiency,
                     Propellant = "RP-1/LOX",
                     MixtureRatio = 2.36,
                     MassFlowRate = 280, // kg/s
-                    Description = "SpaceX Merlin 1D engine. Used on Falcon 9 and Falcon Heavy first stage. Most reliable rocket engine in history.",
+                    Description = "SpaceX Merlin 1D engine. Used on Falcon 9 and Falcon Heavy first stage.",
                     IsActive = true,
                     CreatedAt = DateTime.UtcNow
                 },
@@ -69,15 +86,15 @@ public static class EngineSeeder
                 {
                     Name = "RS-25",
                     EngineType = "RS-25",
-                    Thrust = 2279000, // Newtons (2.279 MN)
+                    Thrust = 2279000, // Newtons (2.279 MN, vacuum)
                     SpecificImpulse = 452, // seconds (vacuum)
                     ChamberPressure = 204, // bar
                     ExpansionRatio = 69.5,
-                    Efficiency = 0.99,
+                    Efficiency = UnmeasuredEfficiency,
                     Propellant = "LH2/LOX",
                     MixtureRatio = 6.0,
                     MassFlowRate = 470, // kg/s
-                    Description = "RS-25 (Space Shuttle Main Engine). Now used on SLS. Most efficient liquid hydrogen engine ever built.",
+                    Description = "RS-25 (Space Shuttle Main Engine). Now used on SLS.",
                     IsActive = true,
                     CreatedAt = DateTime.UtcNow
                 },
@@ -91,11 +108,11 @@ public static class EngineSeeder
                     SpecificImpulse = 339, // seconds (sea level)
                     ChamberPressure = 135, // bar
                     ExpansionRatio = 20,
-                    Efficiency = 0.97,
+                    Efficiency = UnmeasuredEfficiency,
                     Propellant = "LOX/Methane",
                     MixtureRatio = 3.6,
                     MassFlowRate = 700, // kg/s
-                    Description = "Blue Origin BE-4 engine. Used on New Glenn and Vulcan Centaur. Methane-fueled staged combustion engine.",
+                    Description = "Blue Origin BE-4 engine. Used on New Glenn and Vulcan Centaur.",
                     IsActive = true,
                     CreatedAt = DateTime.UtcNow
                 },
@@ -109,11 +126,11 @@ public static class EngineSeeder
                     SpecificImpulse = 338, // seconds (sea level)
                     ChamberPressure = 257, // bar
                     ExpansionRatio = 36.4,
-                    Efficiency = 0.98,
+                    Efficiency = UnmeasuredEfficiency,
                     Propellant = "RP-1/LOX",
                     MixtureRatio = 2.72,
                     MassFlowRate = 1200, // kg/s
-                    Description = "RD-180 Russian engine. Used on Atlas V. Extremely powerful and reliable staged combustion engine.",
+                    Description = "RD-180 engine. Used on Atlas V.",
                     IsActive = true,
                     CreatedAt = DateTime.UtcNow
                 },
@@ -127,11 +144,11 @@ public static class EngineSeeder
                     SpecificImpulse = 380, // seconds (vacuum optimized)
                     ChamberPressure = 300, // bar
                     ExpansionRatio = 80, // Much larger nozzle for vacuum
-                    Efficiency = 0.99,
+                    Efficiency = UnmeasuredEfficiency,
                     Propellant = "LOX/Methane",
                     MixtureRatio = 3.6,
                     MassFlowRate = 650, // kg/s
-                    Description = "SpaceX Raptor Vacuum engine. Optimized for upper stage operations in vacuum. Larger expansion ratio for maximum efficiency.",
+                    Description = "SpaceX Raptor Vacuum engine. Optimized for upper stage operations in vacuum.",
                     IsActive = true,
                     CreatedAt = DateTime.UtcNow
                 }
@@ -148,4 +165,58 @@ public static class EngineSeeder
             throw;
         }
     }
+
+    /// <summary>
+    /// Clears invented catalog efficiency and the mislabeled Merlin 1D sea-level Isp
+    /// on shared seed rows that still carry the original placeholder values.
+    /// User-created engines are left unchanged.
+    /// </summary>
+    public static async Task ReconcileSeededCatalogAsync(
+        HelloblueGKDbContext context,
+        ILogger logger,
+        CancellationToken cancellationToken = default)
+    {
+        var catalog = await context.Engines
+            .Where(engine => engine.CreatedBy == null || engine.CreatedBy == string.Empty)
+            .ToListAsync(cancellationToken);
+
+        var updated = 0;
+        foreach (var engine in catalog)
+        {
+            var changed = false;
+
+            if (LegacySeededEfficiencies.TryGetValue(engine.Name, out var legacyEfficiency)
+                && NearlyEqual(engine.Efficiency, legacyEfficiency))
+            {
+                engine.Efficiency = UnmeasuredEfficiency;
+                changed = true;
+            }
+
+            if (string.Equals(engine.Name, "Merlin 1D", StringComparison.Ordinal)
+                && NearlyEqual(engine.SpecificImpulse, Merlin1DLegacyVacuumSpecificImpulse))
+            {
+                engine.SpecificImpulse = Merlin1DSeaLevelSpecificImpulse;
+                changed = true;
+            }
+
+            if (changed)
+            {
+                engine.UpdatedAt = DateTime.UtcNow;
+                updated++;
+            }
+        }
+
+        if (updated == 0)
+        {
+            return;
+        }
+
+        await context.SaveChangesAsync(cancellationToken);
+        logger.LogInformation(
+            "Reconciled {Count} seeded catalog engine(s): unmeasured efficiency stays 0, and Merlin 1D sea-level Isp is 282 s.",
+            updated);
+    }
+
+    private static bool NearlyEqual(double left, double right) =>
+        Math.Abs(left - right) < 0.0000001;
 }
