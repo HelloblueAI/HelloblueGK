@@ -49,13 +49,16 @@ public sealed class DefaultApplicationStartupWork : IApplicationStartupWork
             {
                 logger.LogError(ex, "Failed to seed engines: {Error}", ex.Message);
             }
+
+            await EngineSeeder.ReconcileSeededCatalogAsync(dbContext, logger, cancellationToken);
         }
         catch (Exception ex)
         {
             logger.LogError(
                 ex,
-                "Failed to initialize database: {Error}. The application will continue, but database operations may fail.",
+                "Failed to initialize database: {Error}. Startup will not become ready.",
                 ex.Message);
+            throw;
         }
 
         // In-process workers do not survive restarts. Default age is Zero (immediate

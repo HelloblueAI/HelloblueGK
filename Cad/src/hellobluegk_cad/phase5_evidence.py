@@ -278,6 +278,16 @@ def collect_benchmark_artifacts(
     return artifacts, sorted(set(missing))
 
 
+def _relative_path_has_symlink(root: Path, rel_path: str) -> bool:
+    """Return True when any component of rel_path under root is a symlink."""
+    current = root
+    for part in Path(rel_path).parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
 def verify_artifact_manifest(
     artifacts: list[Mapping[str, Any]],
     base_dir: str | Path,
@@ -291,9 +301,9 @@ def verify_artifact_manifest(
     for entry in artifacts:
         rel_path = str(entry.get("relative_path") or "")
         expected_sha = str(entry.get("sha256") or "")
-        candidate = (root / rel_path).resolve()
+        unresolved = root / rel_path
         try:
-            candidate.relative_to(root)
+            unresolved.resolve().relative_to(root)
         except ValueError:
             mismatched_files.append(
                 {
@@ -302,6 +312,15 @@ def verify_artifact_manifest(
                 }
             )
             continue
+        if _relative_path_has_symlink(root, rel_path):
+            mismatched_files.append(
+                {
+                    "relative_path": rel_path,
+                    "reason": "symlink_rejected",
+                }
+            )
+            continue
+        candidate = unresolved
         if not candidate.is_file():
             missing_files.append(rel_path)
             continue

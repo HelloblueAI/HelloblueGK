@@ -368,7 +368,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     phase5_report.add_argument(
         "--verify-dir",
-        help="Optional directory to verify artifact SHA-256 checksums against.",
+        required=True,
+        help="Directory to verify artifact SHA-256 checksums against.",
     )
 
     args = parser.parse_args(argv)
@@ -550,15 +551,11 @@ def main(argv: list[str] | None = None) -> int:
             bundle,
             report_md_path=args.report_md,
         )
-        verification = None
-        if args.verify_dir:
-            verification = verify_artifact_manifest(
-                bundle.get("artifacts") or [],
-                args.verify_dir,
-            )
-        overall_ok = bool(bundle.get("ok")) and (
-            verification is None or bool(verification.get("ok"))
+        verification = verify_artifact_manifest(
+            bundle.get("artifacts") or [],
+            args.verify_dir,
         )
+        overall_ok = bool(bundle.get("ok")) and bool(verification.get("ok"))
         return _print(
             {
                 "ok": overall_ok,

@@ -152,8 +152,10 @@ PYTHONPATH=Guardian/src python3 -m gk_guardian verify \
   --json-out /tmp/hellobluegk-published-guardian/guardian-report.json
 ```
 
-`phase5-report` exits `0` only when the bundle reports success and every
-manifest digest matches. Guardian exit codes are the table above.
+`phase5-report` requires `--verify-dir`. It exits `0` only when the bundle
+reports success and every manifest digest matches a regular file under that
+directory. A missing `--verify-dir`, a hash mismatch, or a symlink artifact
+fails the command. Guardian exit codes are the table above.
 
 If a release later publishes the same bundle as a release asset, download that
 asset and check it against the SHA-256 manifest published with it before

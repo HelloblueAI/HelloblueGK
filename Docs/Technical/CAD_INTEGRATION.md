@@ -297,6 +297,7 @@ uv run --frozen --extra cad python -m hellobluegk_cad phase5-benchmarks \
 uv run --frozen --extra cad python -m hellobluegk_cad phase5-report \
   --evidence-json Cad/output/phase5/phase5-evidence.json \
   --verify-dir Cad/output/phase5
+# --verify-dir is required. The command recomputes every manifest SHA-256.
 ```
 
 In GitHub Actions (`.github/workflows/cad-tests.yml`), every run:
